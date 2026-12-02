@@ -13,7 +13,7 @@ func appImageDirs() []string {
 	seen := map[string]struct{}{}
 
 	// 1. env var
-	env := os.Getenv("GOLAUNCHER_APPIMAGE_DIRS")
+	env := envFirst("TABLONCH_APPIMAGE_DIRS", "GOLAUNCHER_APPIMAGE_DIRS")
 	if env != "" {
 		for _, p := range strings.Split(env, string(filepath.ListSeparator)) {
 			if p == "" {

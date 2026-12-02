@@ -380,6 +380,18 @@ func clampInt(v, zero, lo, hi, def int) int {
 	return v
 }
 
+// envFirst returns the first non-empty environment variable among names.
+// It lets Tablonch accept both its own TABLONCH_* names and the legacy
+// GOLAUNCHER_* names inherited from the upstream project.
+func envFirst(names ...string) string {
+	for _, name := range names {
+		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // expandHome replaces a leading "~" with the user home directory.
 func expandHome(path string) string {
 	if path != "~" && !strings.HasPrefix(path, "~/") {

@@ -350,7 +350,7 @@ func manAvailable() bool {
 // with "-". MANWIDTH and MANPAGER=cat are used to get plain text without an
 // interactive pager.
 //
-// It is only called from a bubbletea background command, so the UI never freezes.
+// It is only called from the GUI's background scanner, so the window never freezes.
 // The timeout protects against a hung man.
 func flagsFromMan(cmd string) ([]string, bool) {
 	if !manAvailable() {

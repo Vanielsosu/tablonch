@@ -275,3 +275,22 @@ func TestAppImageKeptWhenIntegrationBroken(t *testing.T) {
 	}
 	t.Fatal("рабочий AppImage потерян из-за сломанной .desktop-интеграции")
 }
+
+// TestAppImageDirsTablonchEnv verifies that TABLONCH_APPIMAGE_DIRS takes
+// precedence over the legacy GOLAUNCHER_APPIMAGE_DIRS name.
+func TestAppImageDirsTablonchEnv(t *testing.T) {
+	home := t.TempDir()
+	primary := t.TempDir()
+	legacy := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("TABLONCH_APPIMAGE_DIRS", primary)
+	t.Setenv("GOLAUNCHER_APPIMAGE_DIRS", legacy)
+
+	dirs := appImageDirs()
+	if !hasString(dirs, primary) {
+		t.Errorf("missing TABLONCH_APPIMAGE_DIRS dir %q in %v", primary, dirs)
+	}
+	if hasString(dirs, legacy) {
+		t.Errorf("legacy dir %q must be ignored when TABLONCH_APPIMAGE_DIRS is set", legacy)
+	}
+}

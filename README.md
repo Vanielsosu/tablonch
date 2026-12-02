@@ -485,7 +485,8 @@ Flatpak entries are matched by application name and by application ID
 
 AppImages are discovered in `~/AppImages`, `~/Applications`, `~/AppImage` and
 first-level subdirectories of `/opt`; additional directories can be listed in
-`$GOLAUNCHER_APPIMAGE_DIRS` (colon-separated). A file has to match `*.appimage`
+`$TABLONCH_APPIMAGE_DIRS` (colon-separated; the legacy
+`GOLAUNCHER_APPIMAGE_DIRS` is still read). A file has to match `*.appimage`
 (case-insensitive) and be executable. The entry name is the file name without
 the suffix, and it is started by absolute path, so spaces in the path are fine.
 If a `.desktop` entry already launches the same AppImage — or an AppImage with
@@ -498,7 +499,8 @@ AppImage is never hidden.
 On start the launcher can switch the keyboard layout to `en_us`, so the first
 keystroke is Latin. Backends are detected in this order:
 
-1. `GOLAUNCHER_LAYOUT_CMD` — an arbitrary shell command (overrides everything);
+1. `TABLONCH_LAYOUT_CMD` — an arbitrary shell command (overrides everything);
+   the legacy `GOLAUNCHER_LAYOUT_CMD` is still read;
 2. MangoWM — `mmsg dispatch switch_keyboard_layout,<N>`;
 3. Sway — `swaymsg input * xkb_switch_layout <N>`;
 4. X11 — `xkblayout-state` or `xkb-switch` (only outside a Wayland session).
@@ -507,10 +509,10 @@ For other compositors pass your own command, for example:
 
 ```sh
 # Hyprland
-GOLAUNCHER_LAYOUT_CMD="hyprctl switchxkblayout all 0" tablonch
+TABLONCH_LAYOUT_CMD="hyprctl switchxkblayout all 0" tablonch
 
 # niri
-GOLAUNCHER_LAYOUT_CMD="niri msg action switch-layout 0" tablonch
+TABLONCH_LAYOUT_CMD="niri msg action switch-layout 0" tablonch
 ```
 
 ## Window manager integration

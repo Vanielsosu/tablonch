@@ -18,7 +18,8 @@ import (
 // only asks for a switch. Backends are tried in order and the first suitable
 // one is used:
 //
-//	1. GOLAUNCHER_LAYOUT_CMD — an arbitrary shell command (overrides everything);
+//	1. TABLONCH_LAYOUT_CMD — an arbitrary shell command (overrides everything);
+//	   the legacy GOLAUNCHER_LAYOUT_CMD name is accepted as well;
 //	2. mango — the mango Wayland compositor, IPC through `mmsg`;
 //	3. sway  — the sway Wayland compositor, IPC through `swaymsg`;
 //	4. X11   — `xkblayout-state` or `xkb-switch` (outside a Wayland session only).
@@ -44,9 +45,9 @@ type keyboardLayout struct {
 
 // detectKeyboardLayout picks a backend for the current session.
 func detectKeyboardLayout() *keyboardLayout {
-	if cmd := strings.TrimSpace(os.Getenv("GOLAUNCHER_LAYOUT_CMD")); cmd != "" {
+	if cmd := envFirst("TABLONCH_LAYOUT_CMD", "GOLAUNCHER_LAYOUT_CMD"); cmd != "" {
 		return &keyboardLayout{
-			name: "GOLAUNCHER_LAYOUT_CMD",
+			name: "TABLONCH_LAYOUT_CMD",
 			set: func(int) error {
 				_, err := runLayoutCmd("sh", "-c", cmd)
 				return err
