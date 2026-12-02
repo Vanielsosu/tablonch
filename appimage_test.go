@@ -103,7 +103,7 @@ func TestScanAppImages(t *testing.T) {
 }
 
 // TestAppImagesIntegrated: initialModel picks AppImage files up as entries
-// and scanBinsCmd adds their names to the Tab candidates.
+// and scanBinNames adds their names to the Tab candidates.
 func TestAppImagesIntegrated(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "uniq-app.appimage"), []byte("x"), 0o755); err != nil {
@@ -127,11 +127,8 @@ func TestAppImagesIntegrated(t *testing.T) {
 		t.Errorf("binLower = %q, ожидалось имя без суффикса", found.binLower)
 	}
 
-	msg, ok := scanBinsCmd().(binNamesMsg)
-	if !ok {
-		t.Fatal("scanBinsCmd вернул не binNamesMsg")
-	}
-	if !hasString(msg.names, "uniq-app") {
+	names := scanBinNames(nil)
+	if !hasString(names, "uniq-app") {
 		t.Fatal("имя AppImage отсутствует среди кандидатов Tab")
 	}
 }

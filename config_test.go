@@ -9,7 +9,7 @@ import (
 
 func writeConfig(t *testing.T, dir, body string) string {
 	t.Helper()
-	path := filepath.Join(dir, "golauncher", "config.toml")
+	path := filepath.Join(dir, "tablonch", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestLoadConfigCreatesDefault(t *testing.T) {
 		t.Fatalf("language = %q, want en", cfg.Language)
 	}
 
-	path := filepath.Join(dir, "golauncher", "config.toml")
+	path := filepath.Join(dir, "tablonch", "config.toml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("default config not created: %v", err)
@@ -172,8 +172,8 @@ func TestFavoritesPinnedToTop(t *testing.T) {
 	if m.filtered[0].Name != "Firefox" {
 		t.Fatalf("first entry = %q, want the favorite", m.filtered[0].Name)
 	}
-	if !strings.Contains(m.View(), "★ Firefox") {
-		t.Fatal("favorite marker is missing in the view")
+	if !m.isFavorite(m.filtered[0]) {
+		t.Fatal("the favorite is not marked in the model")
 	}
 }
 
@@ -233,8 +233,8 @@ func TestConfigLanguageChangesMessages(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Language = "ru"
 	m := newModel(cfg, "")
-	if !strings.Contains(m.View(), "Лаунчер приложений") {
-		t.Fatal("view is not localized")
+	if !strings.Contains(m.msg.Title, "Лаунчер приложений") {
+		t.Fatal("messages are not localized")
 	}
 }
 

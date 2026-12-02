@@ -5,11 +5,16 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"unicode"
-
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
+
+// ---------------------------------------------------------------------------
+// The launcher model.
+//
+// model owns all state and behavior of the launcher: the entry list, ranking,
+// Tab completion, the async man flag cache and launching. It contains no GUI
+// code, so it is exercised by plain unit tests; the Gio layer in app.go/ui.go
+// only renders it and feeds it events.
+// ---------------------------------------------------------------------------
 
 type tabMode int
 
@@ -54,9 +59,9 @@ type model struct {
 
 	quitAfterRun bool
 
-	// navigated means the list was scrolled with the arrow keys (or Home/End/PgUp/PgDn)
-	// since the last query change. Enter then launches exactly the highlighted entry,
-	// without fuzzy substitution based on the typed text.
+	// navigated means the list was scrolled with the arrow keys (or Home/End/PgUp/PgDn,
+	// or the mouse) since the last query change. Enter then launches exactly the
+	// highlighted entry, without fuzzy substitution based on the typed text.
 	navigated bool
 
 	tabMode      tabMode
@@ -71,16 +76,12 @@ type model struct {
 	loading   map[string]bool
 }
 
-// initialModel prepares the model for the first frame: only .desktop entries,
-// because they are needed immediately. The binary list is read in the background
-// from Init: it is only needed for Tab and its scan (~1.3 ms) no longer delays the window.
 // appendAppImages adds AppImages that have no .desktop entry yet
 // (integrators such as Gear Lever do not create one immediately).
 //
-// A duplicate is detected in two ways: .desktop already launches this exact path,
-// or .desktop launches an AppImage with the same application name. The second
-// case matters when the integrated copy has a different file name: osu.appimage
-// and osu!.appimage_2026_1117_0-lazer.appimage are one application with different paths.
+// A duplicate is detected in two ways: .desktop already launches this exact
+// path, or .desktop launches an AppImage with the same application name. The
+// second case matters when the integrated copy has a different file name.
 func appendAppImages(entries []Entry) []Entry {
 	known := make(map[string]struct{}, len(entries))
 	for i := range entries {
@@ -171,17 +172,10 @@ func newModel(cfg config, cfgErr string) model {
 // initialModel builds the model with the default configuration (tests).
 func initialModel() model { return newModel(defaultConfig(), "") }
 
-func (m model) Init() tea.Cmd {
-	extra := append([]string(nil), m.cfg.BinDirs...)
-	return func() tea.Msg { return scanBinsCmdExtra(extra) }
-}
-
-// scanBinsCmd collects Tab candidates with the default search path.
-func scanBinsCmd() tea.Msg { return scanBinsCmdExtra(nil) }
-
-// scanBinsCmdExtra collects Tab candidates: $PATH binaries, extra directories
-// from the configuration and AppImage names.
-func scanBinsCmdExtra(extraDirs []string) tea.Msg {
+// scanBinNames collects Tab candidates: $PATH binaries, extra directories from
+// the configuration and AppImage names, sorted and deduplicated. It runs in the
+// background so it never delays the first frame.
+func scanBinNames(extraDirs []string) []string {
 	names := scanPathBinaries(extraDirs)
 	for _, img := range scanAppImages() {
 		names = append(names, img.Name)
@@ -194,7 +188,7 @@ func scanBinsCmdExtra(extraDirs []string) tea.Msg {
 		}
 		uniq = append(uniq, n)
 	}
-	return binNamesMsg{names: uniq}
+	return uniq
 }
 
 func (m *model) setBinNames(names []string) {
@@ -206,89 +200,68 @@ func (m *model) setBinNames(names []string) {
 	m.binsReady = true
 }
 
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case binNamesMsg:
-		m.setBinNames(msg.names)
-		return m, nil
-	case flagsLoadedMsg:
-		m.applyFlags(msg)
-		return m, nil
-	case tea.KeyMsg:
-		return m.handleKey(msg)
+// SetQuery replaces the whole query, e.g. after the text editor changed.
+// It resets the manual selection and the Tab state, exactly like typing does.
+func (m *model) SetQuery(q string) {
+	if q == m.filter {
+		return
 	}
-	return m, nil
+	m.filter = q
+	m.refilter()
+	m.resetTab()
 }
 
-func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch key := msg.String(); key {
-	case "ctrl+c", "esc":
-		return m, tea.Quit
-	case "up":
-		m.navigated = true
-		if m.cursor > 0 {
-			m.cursor--
-		}
-	case "down":
-		m.navigated = true
-		if m.cursor < len(m.filtered)-1 {
-			m.cursor++
-		}
-	case "pgup":
-		m.navigated = true
-		m.cursor -= 10
-		if m.cursor < 0 {
-			m.cursor = 0
-		}
-	case "pgdown":
-		m.navigated = true
-		m.cursor += 10
-		if m.cursor >= len(m.filtered) {
-			m.cursor = len(m.filtered) - 1
-		}
-		if m.cursor < 0 {
-			m.cursor = 0
-		}
-	case "home":
-		m.navigated = true
-		m.cursor = 0
-	case "end":
-		m.navigated = true
-		if len(m.filtered) > 0 {
-			m.cursor = len(m.filtered) - 1
-		}
-	case "tab":
-		return m, m.cycleTab()
-	case "enter":
-		m.run()
-		if m.quitAfterRun {
-			return m, tea.Quit
-		}
-		return m, nil
-	case "backspace":
-		if r := []rune(m.filter); len(r) > 0 {
-			// By runes, not bytes: otherwise backspace breaks UTF-8 (Cyrillic).
-			m.filter = string(r[:len(r)-1])
-			m.refilter()
-			m.resetTab()
-		}
-	default:
-		if msg.Alt {
-			break // do not insert a letter for alt+<key>
-		}
-		if msg.Paste && len(msg.Runes) > 0 {
-			m.filter += string(msg.Runes)
-			m.refilter()
-			m.resetTab()
-			break
-		}
-		if len(msg.Runes) == 1 && unicode.IsPrint(msg.Runes[0]) {
-			m.filter += string(msg.Runes[0])
-			m.refilter()
-			m.resetTab()
-		}
+// MoveUp moves the highlight one entry up and marks a manual selection.
+func (m *model) MoveUp() {
+	m.navigated = true
+	if m.cursor > 0 {
+		m.cursor--
 	}
-	return m, nil
+}
+
+// MoveDown moves the highlight one entry down and marks a manual selection.
+func (m *model) MoveDown() {
+	m.navigated = true
+	if m.cursor < len(m.filtered)-1 {
+		m.cursor++
+	}
+}
+
+// MovePage scrolls the highlight by delta entries (positive = down), clamped.
+func (m *model) MovePage(delta int) {
+	m.navigated = true
+	m.cursor += delta
+	if m.cursor >= len(m.filtered) {
+		m.cursor = len(m.filtered) - 1
+	}
+	if m.cursor < 0 {
+		m.cursor = 0
+	}
+}
+
+// MoveHome jumps to the first entry.
+func (m *model) MoveHome() {
+	m.navigated = true
+	m.cursor = 0
+}
+
+// MoveEnd jumps to the last entry.
+func (m *model) MoveEnd() {
+	m.navigated = true
+	if len(m.filtered) > 0 {
+		m.cursor = len(m.filtered) - 1
+	}
+}
+
+// SelectRow highlights the row with the given index (mouse click). Out-of-range
+// indexes are ignored.
+func (m *model) SelectRow(index int) bool {
+	if index < 0 || index >= len(m.filtered) {
+		return false
+	}
+	m.cursor = index
+	m.navigated = true
+	return true
 }
 
 // refilter rebuilds the result list for the current query.
@@ -356,10 +329,14 @@ func (m *model) resetTab() {
 	m.tabReplaceAt = 0
 }
 
-func (m *model) cycleTab() tea.Cmd {
+// cycleTab handles the Tab key: with a single word it completes the binary
+// name, with a command followed by arguments it completes man flags. When the
+// man page has to be read, cycleTab returns the command name; the caller runs
+// readFlags in the background and feeds the result back with applyFlags.
+func (m *model) cycleTab() (loadCmd string) {
 	if !strings.ContainsAny(m.filter, " \t") {
 		m.cycleBin()
-		return nil
+		return ""
 	}
 	return m.cycleFlag()
 }
@@ -398,12 +375,12 @@ func (m *model) cycleBin() {
 	m.selectByBinName(m.filter)
 }
 
-// cycleFlag: flags come from man (the mandb index).
+// cycleFlag completes flags from man (the mandb index).
 //
 // The first Tab queues the man read and releases the UI immediately: man used to
-// run directly in Update and froze the window for 20–200 ms. Repeated Tab while
-// loading adds nothing, and with a warm cache it is instant.
-func (m *model) cycleFlag() tea.Cmd {
+// run directly in the update loop and froze the window for 20–200 ms. Repeated
+// Tab while loading adds nothing, and with a warm cache it is instant.
+func (m *model) cycleFlag() (loadCmd string) {
 	head, _ := splitHeadTail(m.filter)
 	lastSpace := strings.LastIndexAny(m.filter, " \t")
 	replaceAt := lastSpace + 1
@@ -419,47 +396,46 @@ func (m *model) cycleFlag() tea.Cmd {
 
 		if !manAvailable() {
 			m.message = fmt.Sprintf(m.msg.ManNotFound, head)
-			return nil
+			return ""
 		}
 
 		if res, ok := m.flagCache[head]; ok {
 			if res.err != "" {
 				m.message = res.err
-				return nil
+				return ""
 			}
 			m.buildFlagCands()
 			if len(m.tabCands) == 0 {
 				m.message = fmt.Sprintf(m.msg.NoFlags, m.tabPrefix, head)
-				return nil
+				return ""
 			}
 			m.message = ""
 			m.advanceFlag()
-			return nil
+			return ""
 		}
 
 		if m.loading[head] {
 			m.message = fmt.Sprintf(m.msg.LoadingFlags, head)
-			return nil
+			return ""
 		}
 		m.loading[head] = true
 		m.message = fmt.Sprintf(m.msg.LoadingFlags, head)
-		return loadFlagsCmd(head)
+		return head
 	}
 
 	if len(m.tabCands) > 0 {
 		m.advanceFlag()
 	}
-	return nil
+	return ""
 }
 
-func loadFlagsCmd(head string) tea.Cmd {
-	return func() tea.Msg {
-		flags, ok := flagsFromMan(head)
-		if !ok {
-			return flagsLoadedMsg{cmd: head, failed: true}
-		}
-		return flagsLoadedMsg{cmd: head, flags: flags}
+// readFlags reads the man page of head. It is called from a goroutine.
+func readFlags(head string) flagsLoadedMsg {
+	flags, ok := flagsFromMan(head)
+	if !ok {
+		return flagsLoadedMsg{cmd: head, failed: true}
 	}
+	return flagsLoadedMsg{cmd: head, flags: flags}
 }
 
 func (m *model) applyFlags(msg flagsLoadedMsg) {
@@ -591,6 +567,8 @@ func (m *model) target() (string, bool) {
 	return line, true
 }
 
+// run launches the current target. quitAfterRun becomes true when a process was
+// started, signalling the GUI that the window should close.
 func (m *model) run() {
 	line, ok := m.target()
 	if !ok {
@@ -618,55 +596,6 @@ func (m *model) run() {
 	}
 
 	m.message = fmt.Sprintf(m.msg.Error, err.Error())
-}
-
-var (
-	titleStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("12"))
-	cursorStyle = lipgloss.NewStyle().Background(lipgloss.Color("237")).Foreground(lipgloss.Color("15"))
-	hintStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
-)
-
-func (m model) View() string {
-	var b strings.Builder
-	b.WriteString(titleStyle.Render(m.msg.Title))
-	b.WriteString("\n\n")
-	b.WriteString(m.msg.Search + m.filter + "█\n\n")
-
-	const window = 15
-	start := 0
-	if m.cursor >= window {
-		start = m.cursor - window + 1
-	}
-	end := start + window
-	if end > len(m.filtered) {
-		end = len(m.filtered)
-	}
-	if start > len(m.filtered) {
-		start = len(m.filtered)
-	}
-	for i := start; i < end; i++ {
-		e := m.filtered[i]
-		line := e.Name
-		if m.isFavorite(e) {
-			line = "★ " + line
-		}
-		if i == m.cursor {
-			line = cursorStyle.Render("▶ " + line)
-		} else {
-			line = "  " + line
-		}
-		b.WriteString(line + "\n")
-	}
-	if len(m.filtered) == 0 && m.filter != "" {
-		b.WriteString(hintStyle.Render(m.msg.NothingFound) + "\n")
-	}
-
-	b.WriteString("\n")
-	b.WriteString(hintStyle.Render(m.msg.Hint))
-	if m.message != "" {
-		b.WriteString("\n\n" + m.message)
-	}
-	return b.String()
 }
 
 // isFavorite reports whether an entry is pinned to the top of the list, matching

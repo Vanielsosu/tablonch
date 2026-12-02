@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestParseDesktopFile(t *testing.T) {
@@ -86,33 +84,53 @@ func BenchmarkInitialModel(b *testing.B) {
 	}
 }
 
+// BenchmarkRefilter measures rebuilding the result list for a new query, which
+// is the only work a keystroke triggers in the model.
 func BenchmarkRefilter(b *testing.B) {
 	m := initialModel()
 	queries := []string{"f", "fi", "fir", "fire", "firef", "firefox", "term", "k"}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		m.filter = queries[i%len(queries)]
-		m.refilter()
+		m.SetQuery(queries[i%len(queries)])
 	}
 }
 
-// BenchmarkKeystrokes simulates typing in the launcher: Update + View per key.
-func BenchmarkKeystrokes(b *testing.B) {
-	keys := []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune("f")},
-		{Type: tea.KeyRunes, Runes: []rune("i")},
-		{Type: tea.KeyRunes, Runes: []rune("r")},
-		{Type: tea.KeyRunes, Runes: []rune("e")},
-		{Type: tea.KeyBackspace},
-		{Type: tea.KeyDown},
-		{Type: tea.KeyRunes, Runes: []rune("ф")},
+// BenchmarkTyping simulates typing one character at a time: append a rune and
+// re-filter. This is the hot path for the search field.
+func BenchmarkTyping(b *testing.B) {
+	m := initialModel()
+	prefix := []string{"f", "i", "r", "e", "f", "o", "x"}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.SetQuery(prefix[i%len(prefix)])
+		if i%len(prefix) == len(prefix)-1 {
+			m.SetQuery("")
+		}
 	}
+}
+
+// BenchmarkKeystrokeNavigation measures the cost of moving the highlight, which
+// must not re-filter anything.
+func BenchmarkKeystrokeNavigation(b *testing.B) {
 	m := initialModel()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		next, _ := m.Update(keys[i%len(keys)])
-		m = next.(model)
-		_ = m.View()
+		if i%2 == 0 {
+			m.MoveDown()
+		} else {
+			m.MoveUp()
+		}
+	}
+}
+
+// BenchmarkTabBinCompletion measures Tab completion for a single word.
+func BenchmarkTabBinCompletion(b *testing.B) {
+	m := initialModel()
+	m.setBinNames(scanBinNames(nil))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m.SetQuery("fir")
+		m.cycleTab()
 	}
 }
 

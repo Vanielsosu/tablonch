@@ -9,3 +9,6 @@
 # Editor / OS noise
 *.swp
 .DS_Store
+
+# Tablonch build output
+/tablonch

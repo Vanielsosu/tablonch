@@ -3,31 +3,43 @@ package main
 import (
 	"strings"
 	"testing"
-
-	tea "github.com/charmbracelet/bubbletea"
 )
 
-func key(s string) tea.KeyMsg {
-	r := []rune(s)
-	switch s {
-	case "tab":
-		return tea.KeyMsg{Type: tea.KeyTab}
-	case "enter":
-		return tea.KeyMsg{Type: tea.KeyEnter}
-	case "esc":
-		return tea.KeyMsg{Type: tea.KeyEsc}
-	case "backspace":
-		return tea.KeyMsg{Type: tea.KeyBackspace}
-	case "alt+x":
-		return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x"), Alt: true}
-	}
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: r}
+// typeText simulates typing: every rune is appended to the query, exactly like
+// the text editor forwarding its content to the model.
+func typeText(m model, text string) model {
+	m.SetQuery(m.filter + text)
+	return m
 }
 
+// press runs key actions through the model API used by the Gio layer.
 func press(m model, keys ...string) model {
 	for _, k := range keys {
-		next, _ := m.Update(key(k))
-		m = next.(model)
+		switch k {
+		case "tab":
+			m.cycleTab()
+		case "enter":
+			m.run()
+		case "down":
+			m.MoveDown()
+		case "up":
+			m.MoveUp()
+		case "pageup":
+			m.MovePage(-1)
+		case "pagedown":
+			m.MovePage(1)
+		case "home":
+			m.MoveHome()
+		case "end":
+			m.MoveEnd()
+		case "backspace":
+			r := []rune(m.filter)
+			if len(r) > 0 {
+				m.SetQuery(string(r[:len(r)-1]))
+			}
+		default:
+			m = typeText(m, k)
+		}
 	}
 	return m
 }
@@ -39,7 +51,7 @@ func newTestModel() model {
 	return m
 }
 
-func TestTypingLatinAndCyrillic(t *testing.T) {
+func TestSetQueryLatinAndCyrillic(t *testing.T) {
 	m := press(newTestModel(), "т", "е", "с", "т")
 	if m.filter != "тест" {
 		t.Fatalf("filter = %q", m.filter)
@@ -48,18 +60,17 @@ func TestTypingLatinAndCyrillic(t *testing.T) {
 	if m.filter != "тес" {
 		t.Fatalf("после backspace filter = %q (ожидалось корректное усечение UTF-8)", m.filter)
 	}
-	m = press(m, "alt+x")
-	if m.filter != "тес" {
-		t.Fatalf("alt+x не должен вставлять символ, filter = %q", m.filter)
-	}
 }
 
-func TestPaste(t *testing.T) {
+func TestSetQueryReplacesWholeText(t *testing.T) {
 	m := newTestModel()
-	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("firefox"), Paste: true}
-	next, _ := m.Update(msg)
-	m = next.(model)
+	m.SetQuery("firefox")
 	if m.filter != "firefox" {
+		t.Fatalf("filter = %q", m.filter)
+	}
+	// Replacing the editor content (e.g. a paste) must not merge with the old text.
+	m.SetQuery("kitty")
+	if m.filter != "kitty" {
 		t.Fatalf("filter = %q", m.filter)
 	}
 }
@@ -67,11 +78,9 @@ func TestPaste(t *testing.T) {
 func TestTabBinCompletesFromLoadedList(t *testing.T) {
 	m := newTestModel()
 	m.setBinNames([]string{"fc-list", "firefox", "fish"})
-	m.filter = "fir"
-	m.refilter()
+	m.SetQuery("fir")
 
-	next, _ := m.Update(key("tab"))
-	m = next.(model)
+	m.cycleTab()
 	if m.filter != "firefox" {
 		t.Fatalf("filter = %q (ожидалось firefox)", m.filter)
 	}
@@ -79,10 +88,8 @@ func TestTabBinCompletesFromLoadedList(t *testing.T) {
 
 func TestTabBinBeforeListLoaded(t *testing.T) {
 	m := newTestModel()
-	m.filter = "fir"
-	m.refilter()
-	next, _ := m.Update(key("tab"))
-	m = next.(model)
+	m.SetQuery("fir")
+	m.cycleTab()
 	if m.message == "" {
 		t.Fatal("ожидалось сообщение о фоновой загрузке списка бинарей")
 	}
@@ -92,29 +99,26 @@ func TestTabFlagUsesCache(t *testing.T) {
 	m := newTestModel()
 	m.setBinNames([]string{"firefox"})
 	m.flagCache["firefox"] = flagResult{flags: []string{"--help", "--version"}}
-	m.filter = "firefox -"
+	m.SetQuery("firefox -")
 
-	next, _ := m.Update(key("tab"))
-	m = next.(model)
+	m.cycleTab()
 	if m.filter != "firefox --help" {
 		t.Fatalf("filter = %q (ожидалось firefox --help)", m.filter)
 	}
-	next, _ = m.Update(key("tab"))
-	m = next.(model)
+	m.cycleTab()
 	if m.filter != "firefox --version" {
 		t.Fatalf("filter = %q (ожидалось firefox --version)", m.filter)
 	}
 }
 
-// TestTabFlagIsAsync checks that the first Tab does not run man inside Update
-// but returns a command for background loading.
+// TestTabFlagIsAsync checks that the first Tab does not run man inside the
+// update path but returns a command for background loading.
 func TestTabFlagIsAsync(t *testing.T) {
 	m := newTestModel()
-	m.filter = "firefox -"
-	next, cmd := m.Update(key("tab"))
-	m = next.(model)
-	if cmd == nil {
-		t.Fatal("ожидалась фоновая команда чтения man")
+	m.SetQuery("firefox -")
+	cmd := m.cycleTab()
+	if cmd != "firefox" {
+		t.Fatalf("ожидалась фоновая команда чтения man для firefox, получено %q", cmd)
 	}
 	if m.filter != "firefox -" {
 		t.Fatalf("filter не должен меняться до прихода флагов, получено %q", m.filter)
@@ -129,13 +133,11 @@ func TestTabFlagIsAsync(t *testing.T) {
 
 func TestStaleFlagsDoNotTouchInput(t *testing.T) {
 	m := newTestModel()
-	m.filter = "firefox -"
-	next, _ := m.Update(key("tab"))
-	m = next.(model)
+	m.SetQuery("firefox -")
+	m.cycleTab()
 
 	// The user already typed another command.
-	m.filter = "kitty -"
-	m.resetTab()
+	m.SetQuery("kitty -")
 	m.applyFlags(flagsLoadedMsg{cmd: "firefox", flags: []string{"--help"}})
 	if m.filter != "kitty -" {
 		t.Fatalf("устаревшие флаги переписали ввод: %q", m.filter)
@@ -266,8 +268,7 @@ func TestSortByMatchKind(t *testing.T) {
 		[2]string{"Codeblocks", "codeblocks"},
 		[2]string{"Code", "code"},
 	)
-	m.filter = "code"
-	m.refilter()
+	m.SetQuery("code")
 
 	want := []string{"Code", "Codeblocks", "VS Code"}
 	got := filteredNames(m)
@@ -283,8 +284,7 @@ func TestSortWordStartBeatsContains(t *testing.T) {
 		[2]string{"File Manager", "thunar"},
 		[2]string{"Terminal", "kitty"},
 	)
-	m.filter = "term"
-	m.refilter()
+	m.SetQuery("term")
 
 	want := []string{"Terminal", "XTerm"}
 	got := filteredNames(m)
@@ -292,8 +292,7 @@ func TestSortWordStartBeatsContains(t *testing.T) {
 		t.Fatalf("порядок = %v, ожидался %v", got, want)
 	}
 
-	m.filter = "manager"
-	m.refilter()
+	m.SetQuery("manager")
 	if got := filteredNames(m); len(got) != 1 || got[0] != "File Manager" {
 		t.Fatalf("порядок = %v", got)
 	}
@@ -305,8 +304,7 @@ func TestSortExactBeatsPrefix(t *testing.T) {
 		[2]string{"Terminal Emulator", "kitty"},
 		[2]string{"Terminal", "kitty2"},
 	)
-	m.filter = "terminal"
-	m.refilter()
+	m.SetQuery("terminal")
 
 	got := filteredNames(m)
 	if len(got) != 2 || got[0] != "Terminal" {
@@ -320,8 +318,7 @@ func TestSortExecOnlyMatchGoesLast(t *testing.T) {
 		[2]string{"Zed", "env FOO=1 zed"},
 		[2]string{"Files", "foo"},
 	)
-	m.filter = "foo"
-	m.refilter()
+	m.SetQuery("foo")
 
 	got := filteredNames(m)
 	if len(got) != 2 || got[0] != "Files" || got[1] != "Zed" {
@@ -335,7 +332,6 @@ func TestEmptyFilterKeepsOriginalOrder(t *testing.T) {
 		[2]string{"Zzz", "zzz"},
 		[2]string{"Aaa", "aaa"},
 	)
-	m.filter = ""
 	m.refilter()
 
 	if got := filteredNames(m); got[0] != "Zzz" || got[1] != "Aaa" {
@@ -352,11 +348,10 @@ func TestCursorResetsToBestMatch(t *testing.T) {
 		[2]string{"Terminal", "kitty"},
 		[2]string{"XTerm", "xterm"},
 	)
-	m.filter = "term"
-	m.refilter()
+	m.SetQuery("term")
 	m.cursor = 1
 
-	m = press(m, "i") // «termi» — запрос изменился
+	m.SetQuery("termi") // запрос изменился
 	if m.cursor != 0 {
 		t.Fatalf("cursor = %d, ожидался 0 (лучшее совпадение сверху)", m.cursor)
 	}
@@ -396,11 +391,9 @@ func TestTabBinSelectsMatchingEntry(t *testing.T) {
 		[2]string{"VS Code", "code --unity-launch"}, // бинарь = кандидат Tab
 	)
 	m.filtered = m.all
-	m.filter = "cod"
-	m.refilter()
+	m.SetQuery("cod")
 
-	next, _ := m.Update(key("tab"))
-	m = next.(model)
+	m.cycleTab()
 
 	if m.filter != "code" {
 		t.Fatalf("filter = %q, ожидался code", m.filter)
@@ -419,11 +412,9 @@ func TestTabBinWithoutEntryKeepsText(t *testing.T) {
 	m.setBinNames([]string{"zzz-note"})
 	m.all = makeEntries([2]string{"Firefox", "firefox"})
 	m.filtered = m.all
-	m.filter = "zzz"
-	m.refilter()
+	m.SetQuery("zzz")
 
-	next, _ := m.Update(key("tab"))
-	m = next.(model)
+	m.cycleTab()
 
 	if m.filter != "zzz-note" {
 		t.Fatalf("filter = %q", m.filter)
@@ -438,8 +429,7 @@ func TestEnterRunsSelectedEntryWhenBareName(t *testing.T) {
 	m := newTestModel()
 	m.all = makeEntries([2]string{"Firefox", "firefox --new-window %u"})
 	m.filtered = m.all
-	m.filter = "firefox"
-	m.refilter()
+	m.SetQuery("firefox")
 
 	cmd, ok := m.target()
 	if !ok || cmd != "firefox --new-window" {
@@ -452,10 +442,9 @@ func TestEnterRunsTypedFlags(t *testing.T) {
 	m.all = makeEntries([2]string{"Firefox", "firefox --new-window %u"})
 	m.filtered = m.all
 	m.flagCache["firefox"] = flagResult{flags: []string{"--help"}}
-	m.filter = "firefox -"
+	m.SetQuery("firefox -")
 
-	next, _ := m.Update(key("tab"))
-	m = next.(model)
+	m.cycleTab()
 	if m.filter != "firefox --help" {
 		t.Fatalf("filter = %q", m.filter)
 	}
@@ -472,11 +461,9 @@ func TestEmptyFilterRunsSelectedEntry(t *testing.T) {
 		[2]string{"Files", "nautilus"},
 	)
 	m.filtered = m.all
-	m.filter = ""
-	m.refilter()
+	m.SetQuery("")
 
-	next, _ := m.Update(key("down"))
-	m = next.(model)
+	m.MoveDown()
 	cmd, ok := m.target()
 	if !ok || cmd != "nautilus" {
 		t.Fatalf("target = %q, ожидался nautilus", cmd)
@@ -487,8 +474,7 @@ func TestEnterOnEmptyListDoesNothing(t *testing.T) {
 	m := newTestModel()
 	m.all = nil
 	m.filtered = nil
-	m.filter = ""
-	m.refilter()
+	m.SetQuery("")
 	if _, ok := m.target(); ok {
 		t.Fatal("при пустом списке запускать нечего")
 	}
@@ -501,8 +487,7 @@ func navModel() model {
 		[2]string{"Files", "nautilus"},
 	)
 	m.filtered = m.all
-	m.filter = "f"
-	m.refilter()
+	m.SetQuery("f")
 	return m
 }
 
@@ -534,10 +519,9 @@ func TestTypingResetsManualSelection(t *testing.T) {
 func TestTabResetsManualSelection(t *testing.T) {
 	m := press(navModel(), "down")
 	m.setBinNames([]string{"fish"})
-	m.filter = "fi"
-	m.refilter()
-	m = press(m, "down")
-	m = press(m, "tab")
+	m.SetQuery("fi")
+	m.MoveDown()
+	m.cycleTab()
 	if m.navigated {
 		t.Fatal("Tab меняет запрос и должен сбрасывать ручной выбор")
 	}
@@ -547,9 +531,8 @@ func TestNavigationWithoutSelectionFallsBackToText(t *testing.T) {
 	m := newTestModel()
 	m.all = makeEntries([2]string{"Firefox", "firefox"})
 	m.filtered = m.all
-	m.filter = "zzz"
-	m.refilter()
-	m = press(m, "down")
+	m.SetQuery("zzz")
+	m.MoveDown()
 	if !m.navigated {
 		t.Fatal("ожидался ручной выбор")
 	}
@@ -563,9 +546,8 @@ func TestNoClosestSubstitutionAfterNavigation(t *testing.T) {
 	m := newTestModel()
 	m.all = makeEntries([2]string{"Firefox", "firefox"})
 	m.filtered = m.all
-	m.filter = "zzz-nope"
-	m.refilter()
-	m = press(m, "down")
+	m.SetQuery("zzz-nope")
+	m.MoveDown()
 
 	m.run()
 	if m.quitAfterRun {
@@ -576,5 +558,53 @@ func TestNoClosestSubstitutionAfterNavigation(t *testing.T) {
 	}
 	if !strings.Contains(m.message, "not found") {
 		t.Fatalf("message = %q", m.message)
+	}
+}
+
+func TestSelectRowAndMovePageClamp(t *testing.T) {
+	m := newTestModel()
+	m.all = makeEntries(
+		[2]string{"A", "a"},
+		[2]string{"B", "b"},
+		[2]string{"C", "c"},
+	)
+	m.filtered = m.all
+	m.SetQuery("")
+
+	if !m.SelectRow(2) {
+		t.Fatal("SelectRow(2) должен выделить третью строку")
+	}
+	if m.cursor != 2 || !m.navigated {
+		t.Fatalf("cursor = %d, navigated = %v", m.cursor, m.navigated)
+	}
+	if m.SelectRow(99) {
+		t.Fatal("SelectRow с индексом вне списка должен вернуть false")
+	}
+	m.MovePage(100)
+	if m.cursor != 2 {
+		t.Fatalf("MovePage не ограничил курсор снизу: %d", m.cursor)
+	}
+	m.MovePage(-100)
+	if m.cursor != 0 {
+		t.Fatalf("MovePage не ограничил курсор сверху: %d", m.cursor)
+	}
+	m.MoveHome()
+	m.MoveEnd()
+	if m.cursor != 2 {
+		t.Fatalf("MoveEnd: cursor = %d", m.cursor)
+	}
+}
+
+func TestFavoritesPinnedBeforeOthers(t *testing.T) {
+	m := newTestModel()
+	m.all = makeEntries(
+		[2]string{"Files", "nautilus"},
+		[2]string{"Firefox", "firefox"},
+		[2]string{"Kitty", "kitty"},
+	)
+	m.favorites = favoriteSet([]string{"Firefox"})
+	m.refilter()
+	if len(m.filtered) == 0 || m.filtered[0].Name != "Firefox" {
+		t.Fatalf("первым должен быть избранный Firefox: %v", filteredNames(m))
 	}
 }
