@@ -174,26 +174,215 @@ func TestRowAtHitTesting(t *testing.T) {
 	}
 }
 
-func TestScrollByClamps(t *testing.T) {
-	a, gtx := newTestUI(t, nil, testModel(), image.Pt(900, 600))
+func TestWheelScrolling(t *testing.T) {
+	cfg := defaultThemeConfig()
+	cfg.Scrolling.Speed = 2
+	th := resolveThemeEnv(cfg, testGTKEnv(t, testGTKSettings, testGTKCSS))
+	a, gtx := newTestUI(t, th, testModel(), image.Pt(900, 420))
 	a.geom = a.layout(gtx)
-	rowH := a.geom.rowH
 
-	a.scrollBy(float32(rowH)) // one row down
-	if a.scroll != 1 {
-		t.Fatalf("scroll after one row = %d, want 1", a.scroll)
+	// One wheel notch (X11 sends 10 per notch) moves Speed rows down.
+	a.scrollBy(wheelNotch)
+	if a.scroll != 2 {
+		t.Fatalf("scroll after one notch = %d, want 2", a.scroll)
 	}
-	a.scrollBy(float32(rowH) * float32(len(a.m.filtered)+10))
+	// Half a notch is accumulated, not dropped.
+	a.scrollBy(-wheelNotch / 2)
+	if a.scroll != 1 {
+		t.Fatalf("scroll after half a notch up = %d, want 1", a.scroll)
+	}
+	// Scrolling down clamps at the last page.
+	for i := 0; i < 100; i++ {
+		a.scrollBy(wheelNotch)
+	}
 	maxScroll := len(a.m.filtered) - a.geom.rows
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
 	if a.scroll != maxScroll {
-		t.Errorf("scroll = %d, want clamped to %d", a.scroll, maxScroll)
+		t.Fatalf("scroll = %d, want clamped to %d", a.scroll, maxScroll)
 	}
-	a.scrollBy(float32(-rowH) * float32(len(a.m.filtered)+10))
+	for i := 0; i < 100; i++ {
+		a.scrollBy(-wheelNotch)
+	}
 	if a.scroll != 0 {
-		t.Errorf("scroll = %d, want 0", a.scroll)
+		t.Fatalf("scroll = %d, want 0 at the top", a.scroll)
+	}
+	if !a.manualScroll {
+		t.Error("mouse scrolling should mark the list as manually scrolled")
+	}
+}
+
+func TestNaturalScrolling(t *testing.T) {
+	cfg := defaultThemeConfig()
+	cfg.Scrolling.Natural = true
+	th := resolveThemeEnv(cfg, testGTKEnv(t, testGTKSettings, testGTKCSS))
+	a, gtx := newTestUI(t, th, testModel(), image.Pt(900, 420))
+	a.geom = a.layout(gtx)
+	a.scroll = 4
+
+	// Natural scrolling: a wheel-down notch scrolls the content up.
+	a.scrollBy(wheelNotch)
+	if a.scroll != 3 {
+		t.Fatalf("natural scroll after wheel down = %d, want 3", a.scroll)
+	}
+	a.scrollBy(-wheelNotch)
+	if a.scroll != 4 {
+		t.Fatalf("natural scroll after wheel up = %d, want 4", a.scroll)
+	}
+}
+
+func TestScrollbarGeometry(t *testing.T) {
+	a, gtx := newTestUI(t, nil, testModel(), image.Pt(900, 420))
+	a.geom = a.layout(gtx)
+	g := a.geom
+	if g.scrollbar.Empty() {
+		t.Fatal("scrollbar should be shown when the list scrolls")
+	}
+	if !g.scrollbar.In(g.list) {
+		t.Errorf("scrollbar %v is outside the list frame %v", g.scrollbar, g.list)
+	}
+	if gap := g.list.Max.X - g.scrollbar.Max.X; gap < 2 {
+		t.Errorf("scrollbar gap to the frame = %d, want >= 2 px (it should not overlap the frame)", gap)
+	}
+	if g.scrollbar.Dx() < 3 {
+		t.Errorf("scrollbar width = %d, want at least 3 px", g.scrollbar.Dx())
+	}
+	if g.scrollThumb.Empty() {
+		t.Fatal("scrollbar thumb should be visible")
+	}
+	if !g.scrollThumb.In(g.scrollbar) {
+		t.Errorf("thumb %v is outside the track %v", g.scrollThumb, g.scrollbar)
+	}
+}
+
+func TestScrollbarDrag(t *testing.T) {
+	a, gtx := newTestUI(t, nil, testModel(), image.Pt(900, 420))
+	a.geom = a.layout(gtx)
+	g := a.geom
+	if g.scrollbar.Empty() {
+		t.Fatal("scrollbar should be visible")
+	}
+	// Click below the thumb: the list jumps towards the end.
+	below := image.Pt(g.scrollbar.Min.X+1, g.scrollbar.Max.Y-1)
+	if a.pressAt(below) {
+		t.Fatal("a scrollbar click must not launch an entry")
+	}
+	if !a.sbDrag {
+		t.Fatal("pressing the scrollbar should start dragging")
+	}
+	if a.scroll == 0 {
+		t.Fatal("pressing below the thumb should scroll the list")
+	}
+	// Dragging to the very top scrolls back to the first entry.
+	a.dragScrollbar(image.Pt(g.scrollbar.Min.X, g.scrollbar.Min.Y))
+	if a.scroll != 0 {
+		t.Fatalf("scroll after dragging to the top = %d, want 0", a.scroll)
+	}
+	a.handlePointerRelease()
+	if a.sbDrag {
+		t.Error("releasing the pointer should stop scrollbar dragging")
+	}
+}
+
+func TestClickRunsEntry(t *testing.T) {
+	m := testModel()
+	// "true" is a harmless command, so the test can exercise the real launch
+	// path without starting an application.
+	m.all = []Entry{{Name: "True", Exec: "true"}}
+	m.all[0].prepare()
+	m.filtered = append([]Entry(nil), m.all...)
+	a, gtx := newTestUI(t, nil, m, image.Pt(700, 400))
+	a.geom = a.layout(gtx)
+	g := a.geom
+	pos := image.Pt(g.list.Min.X+20, g.listTop+1)
+	if !a.pressAt(pos) {
+		t.Fatal("a click on a row should select and launch it")
+	}
+	if a.m.cursor != 0 {
+		t.Fatalf("cursor after the click = %d, want 0", a.m.cursor)
+	}
+	if !a.m.navigated {
+		t.Error("clicking a row should mark it as explicitly selected")
+	}
+	// handlePointer launches the entry when pressAt reports a row hit.
+	a.activate()
+	if !a.m.quitAfterRun {
+		t.Error("clicking a row should run the entry")
+	}
+	if !a.syncEditor {
+		t.Error("running an entry should sync the search field")
+	}
+}
+
+func TestTitleAndHintsVisibility(t *testing.T) {
+	base := resolveThemeEnv(defaultThemeConfig(), testGTKEnv(t, testGTKSettings, testGTKCSS))
+	a1, gtx1 := newTestUI(t, base, testModel(), image.Pt(900, 600))
+	a1.geom = a1.layout(gtx1)
+
+	cfg := defaultThemeConfig()
+	cfg.Title.Show = false
+	cfg.Hints.Show = false
+	hidden := resolveThemeEnv(cfg, testGTKEnv(t, testGTKSettings, testGTKCSS))
+	a2, gtx2 := newTestUI(t, hidden, testModel(), image.Pt(900, 600))
+	a2.geom = a2.layout(gtx2)
+
+	if !a2.geom.title.Empty() {
+		t.Errorf("disabled title still has a rect: %v", a2.geom.title)
+	}
+	if a2.geom.search.Min.Y >= a1.geom.search.Min.Y {
+		t.Errorf("without a title the search field should move up: %d vs %d",
+			a2.geom.search.Min.Y, a1.geom.search.Min.Y)
+	}
+	if !a2.geom.hints.Empty() {
+		t.Errorf("disabled hints still have a rect: %v", a2.geom.hints)
+	}
+	if a2.geom.rows <= a1.geom.rows {
+		t.Errorf("without title and hints the list should fit more rows: %d vs %d",
+			a2.geom.rows, a1.geom.rows)
+	}
+}
+
+func TestIconsChangeRowHeight(t *testing.T) {
+	cfg := defaultThemeConfig()
+	cfg.Icons.Enabled = true
+	cfg.Icons.Size = 44
+	withIcons := resolveThemeEnv(cfg, testGTKEnv(t, testGTKSettings, testGTKCSS))
+	a1, gtx1 := newTestUI(t, withIcons, testModel(), image.Pt(900, 600))
+	a1.geom = a1.layout(gtx1)
+
+	cfg.Icons.Enabled = false
+	noIcons := resolveThemeEnv(cfg, testGTKEnv(t, testGTKSettings, testGTKCSS))
+	a2, gtx2 := newTestUI(t, noIcons, testModel(), image.Pt(900, 600))
+	a2.geom = a2.layout(gtx2)
+
+	if a1.geom.rowH <= a2.geom.rowH {
+		t.Errorf("icon rows should be taller: %d vs %d", a1.geom.rowH, a2.geom.rowH)
+	}
+	if a1.geom.rows >= a2.geom.rows {
+		t.Errorf("icon rows should reduce the visible rows: %d vs %d", a1.geom.rows, a2.geom.rows)
+	}
+}
+
+func TestPreloadIconsLoadsCustomIcon(t *testing.T) {
+	iconPath := writeTestPNG(t, filepath.Join(t.TempDir(), "custom.png"), 8, 8, color.NRGBA{G: 0xff, A: 0xff})
+	cfg := defaultThemeConfig()
+	cfg.Icons.Custom = []customIcon{{Match: "Firefox", Path: iconPath}}
+	th := resolveThemeEnv(cfg, testGTKEnv(t, testGTKSettings, testGTKCSS))
+
+	m := testModel()
+	m.filtered = m.filtered[:1]
+	a, gtx := newTestUI(t, th, m, image.Pt(900, 400))
+	a.geom = a.layout(gtx)
+	a.preloadIcons(gtx)
+
+	px := gtx.Dp(unit.Dp(th.Icons.Size))
+	img, ok := a.icons.get(iconKey{name: iconPath, px: px})
+	if !ok || img == nil {
+		t.Fatalf("custom icon was not loaded for px=%d", px)
+	}
+	if img.w != px || img.h != px {
+		t.Errorf("icon size = %dx%d, want %dx%d", img.w, img.h, px, px)
 	}
 }
 

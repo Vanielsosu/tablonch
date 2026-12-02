@@ -212,16 +212,23 @@ func TestResolveThemeIndentsFramesHints(t *testing.T) {
 	env := testGTKEnv(t, testGTKSettings, testGTKCSS)
 	cfg := defaultThemeConfig()
 	cfg.Indents = themeIndents{Window: 30, Content: 9, Search: 22, SearchVertical: 11, Row: 18, RowVertical: 5}
-	cfg.Frames = themeFrames{Enabled: true, Title: false, Search: true, List: false, Hints: true, Width: 2, Radius: 12}
-	cfg.Hints = themeHints{Show: true, Text: "custom hint", SearchPlaceholder: "Type here…"}
+	cfg.Frames = themeFrames{Enabled: true, Search: true, List: false, Width: 2, Radius: 12}
+	cfg.Title = themeTitle{Show: true, Frame: false, Text: "My Launcher"}
+	cfg.Hints = themeHints{Show: true, Frame: true, Text: "custom hint", SearchPlaceholder: "Type here…"}
 	cfg.Window = themeWindow{Width: 900, Height: 600}
 	th := resolveThemeEnv(cfg, env)
 
 	if th.Indents.Search != 22 || th.Indents.SearchVertical != 11 || th.Indents.RowVertical != 5 {
 		t.Errorf("indents not applied: %+v", th.Indents)
 	}
-	if th.Frames.Title || !th.Frames.Search || th.Frames.List || th.Frames.Width != 2 || th.Frames.Radius != 12 {
+	if !th.Frames.Search || th.Frames.List || th.Frames.Width != 2 || th.Frames.Radius != 12 {
 		t.Errorf("frames not applied: %+v", th.Frames)
+	}
+	if !th.Title.Show || th.Title.Frame || th.Title.Text != "My Launcher" {
+		t.Errorf("title not applied: %+v", th.Title)
+	}
+	if !th.Hints.Frame {
+		t.Errorf("hints frame not applied: %+v", th.Hints)
 	}
 	if th.Width != 900 || th.Height != 600 {
 		t.Errorf("window size = %dx%d, want 900x600", th.Width, th.Height)
@@ -311,17 +318,34 @@ row_vertical = 9
 
 [theme.frames]
 enabled = true
-title = true
 search = false
 list = true
-hints = false
 width = 2
 radius = 14
 
+[theme.title]
+show = true
+frame = false
+text = "Moje menu"
+
 [theme.hints]
 show = false
+frame = true
 text = "↑ ↓ выбрать · Enter запустить"
 search_placeholder = "Что запустить?"
+
+[theme.icons]
+enabled = false
+size = 30
+theme = "Papirus"
+
+[[theme.icons.custom]]
+match = "Firefox"
+path = "~/icons/firefox.png"
+
+[theme.scrolling]
+natural = true
+speed = 5
 `)
 	cfg, errMsg := loadConfig(path)
 	if errMsg != "" {
@@ -348,8 +372,20 @@ search_placeholder = "Что запустить?"
 	if cfg.Theme.Frames.Search || !cfg.Theme.Frames.List || cfg.Theme.Frames.Radius != 14 || cfg.Theme.Frames.Width != 2 {
 		t.Errorf("frames = %+v", cfg.Theme.Frames)
 	}
-	if cfg.Theme.Hints.Show || cfg.Theme.Hints.Text == "" || cfg.Theme.Hints.SearchPlaceholder == "" {
+	if cfg.Theme.Hints.Show || !cfg.Theme.Hints.Frame || cfg.Theme.Hints.Text == "" || cfg.Theme.Hints.SearchPlaceholder == "" {
 		t.Errorf("hints = %+v", cfg.Theme.Hints)
+	}
+	if cfg.Theme.Title.Show != true || cfg.Theme.Title.Frame != false || cfg.Theme.Title.Text != "Moje menu" {
+		t.Errorf("title = %+v", cfg.Theme.Title)
+	}
+	if cfg.Theme.Icons.Enabled || cfg.Theme.Icons.Size != 30 || cfg.Theme.Icons.Theme != "Papirus" || len(cfg.Theme.Icons.Custom) != 1 {
+		t.Errorf("icons = %+v", cfg.Theme.Icons)
+	}
+	if cfg.Theme.Icons.Custom[0].Match != "Firefox" || !strings.HasSuffix(cfg.Theme.Icons.Custom[0].Path, "icons/firefox.png") {
+		t.Errorf("custom icon = %+v", cfg.Theme.Icons.Custom[0])
+	}
+	if !cfg.Theme.Scrolling.Natural || cfg.Theme.Scrolling.Speed != 5 {
+		t.Errorf("scrolling = %+v", cfg.Theme.Scrolling)
 	}
 }
 
@@ -357,7 +393,10 @@ func TestDefaultConfigDocumentsTheme(t *testing.T) {
 	if !strings.Contains(defaultConfigTOML, "[theme.colors]") ||
 		!strings.Contains(defaultConfigTOML, "[theme.indents]") ||
 		!strings.Contains(defaultConfigTOML, "[theme.frames]") ||
+		!strings.Contains(defaultConfigTOML, "[theme.title]") ||
 		!strings.Contains(defaultConfigTOML, "[theme.hints]") ||
+		!strings.Contains(defaultConfigTOML, "[theme.icons]") ||
+		!strings.Contains(defaultConfigTOML, "[theme.scrolling]") ||
 		!strings.Contains(defaultConfigTOML, "[theme.fonts]") {
 		t.Fatal("the generated config must document every [theme.*] table")
 	}
@@ -385,4 +424,92 @@ func notesContain(notes []string, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestDefaultThemeNewDefaults(t *testing.T) {
+	cfg := defaultThemeConfig()
+	if !cfg.Title.Show || !cfg.Title.Frame || cfg.Title.Text != "" {
+		t.Errorf("default title = %+v, want shown with a frame and no custom text", cfg.Title)
+	}
+	if !cfg.Hints.Show || !cfg.Hints.Frame {
+		t.Errorf("default hints = %+v, want shown with a frame", cfg.Hints)
+	}
+	if !cfg.Icons.Enabled || cfg.Icons.Size != 22 || cfg.Icons.Theme != "" {
+		t.Errorf("default icons = %+v, want enabled at 22 dp", cfg.Icons)
+	}
+	if cfg.Scrolling.Natural || cfg.Scrolling.Speed != 1 {
+		t.Errorf("default scrolling = %+v, want linear at 1 row per notch", cfg.Scrolling)
+	}
+	for _, key := range []string{"[theme.title]", "[theme.icons]", "[[theme.icons.custom]]", "[theme.scrolling]", "natural =", "frame =", "size = 22", "speed ="} {
+		if !strings.Contains(defaultConfigTOML, key) {
+			t.Errorf("default config is missing %q", key)
+		}
+	}
+}
+
+func TestThemeNormalizeNewFields(t *testing.T) {
+	cfg := defaultThemeConfig()
+	cfg.Title.Text = "  Tablonch  "
+	cfg.Icons.Size = 999
+	cfg.Icons.Theme = "  Papirus  "
+	cfg.Icons.Custom = []customIcon{
+		{Match: "  Firefox  ", Path: "  ~/icons/firefox.png  "},
+		{Match: "", Path: "/nope.png"},
+		{Match: "Empty", Path: "  "},
+	}
+	cfg.Scrolling.Speed = 99
+	cfg.normalize()
+
+	if cfg.Title.Text != "Tablonch" {
+		t.Errorf("title text = %q, want trimmed", cfg.Title.Text)
+	}
+	if cfg.Icons.Size != 96 {
+		t.Errorf("icon size = %d, want clamped to 96", cfg.Icons.Size)
+	}
+	if cfg.Icons.Theme != "Papirus" {
+		t.Errorf("icon theme = %q, want trimmed", cfg.Icons.Theme)
+	}
+	if len(cfg.Icons.Custom) != 1 {
+		t.Fatalf("custom icons = %+v, want the empty-match and empty-path rules dropped", cfg.Icons.Custom)
+	}
+	if cfg.Icons.Custom[0].Match != "Firefox" || !strings.HasSuffix(cfg.Icons.Custom[0].Path, filepath.Join("icons", "firefox.png")) {
+		t.Errorf("custom icon = %+v, want trimmed/expanded", cfg.Icons.Custom[0])
+	}
+	if cfg.Scrolling.Speed != 20 {
+		t.Errorf("scroll speed = %d, want clamped to 20", cfg.Scrolling.Speed)
+	}
+
+	// Zero values fall back to the defaults.
+	cfg = defaultThemeConfig()
+	cfg.Icons.Size = 0
+	cfg.Scrolling.Speed = 0
+	cfg.normalize()
+	if cfg.Icons.Size != 22 || cfg.Scrolling.Speed != 1 {
+		t.Errorf("zero values not defaulted: icons %d speed %d", cfg.Icons.Size, cfg.Scrolling.Speed)
+	}
+}
+
+func TestFramesMasterSwitchDisablesTitleAndHintsFrames(t *testing.T) {
+	cfg := defaultThemeConfig()
+	cfg.Frames.Enabled = false
+	// Element switches stay on in the configuration, but the master switch
+	// must win when the theme is resolved.
+	cfg.Title.Frame = true
+	cfg.Hints.Frame = true
+	th := resolveThemeEnv(cfg, gtkEnv{})
+	if th.Title.Frame {
+		t.Error("title frame is on although frames.enabled is false")
+	}
+	if th.Hints.Frame {
+		t.Error("hints frame is on although frames.enabled is false")
+	}
+	if !th.Title.Show || !th.Hints.Show {
+		t.Error("the master frame switch must not hide the title or hints panels")
+	}
+
+	cfg.Frames.Enabled = true
+	th = resolveThemeEnv(cfg, gtkEnv{})
+	if !th.Title.Frame || !th.Hints.Frame {
+		t.Error("title/hints frames should be drawn when the element switches are on")
+	}
 }

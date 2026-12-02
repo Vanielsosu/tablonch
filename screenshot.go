@@ -80,7 +80,13 @@ func renderScreenshot(m model, th *Theme, cfg config, path string) error {
 		Constraints: layout.Exact(image.Pt(w, h)),
 	}
 	a.geom = a.layout(gtx)
-	if err := win.Frame(&ops); err != nil {
+	// The screenshot renderer has no event loop, so wait for the icons of the
+	// visible rows synchronously and redraw once they are in the cache.
+	a.preloadIcons(gtx)
+	var ops2 op.Ops
+	gtx.Ops = &ops2
+	a.geom = a.layout(gtx)
+	if err := win.Frame(&ops2); err != nil {
 		return fmt.Errorf("render frame: %w", err)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))

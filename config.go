@@ -36,12 +36,15 @@ type customEntry struct {
 // #rgb / #rrggbb / #rrggbbaa / rgb() / rgba() / alpha(). The value "gtk"
 // explicitly forces the GTK lookup.
 type themeConfig struct {
-	Window  themeWindow  `toml:"window"`
-	Colors  themeColors  `toml:"colors"`
-	Fonts   themeFonts   `toml:"fonts"`
-	Indents themeIndents `toml:"indents"`
-	Frames  themeFrames  `toml:"frames"`
-	Hints   themeHints   `toml:"hints"`
+	Window    themeWindow    `toml:"window"`
+	Colors    themeColors    `toml:"colors"`
+	Fonts     themeFonts     `toml:"fonts"`
+	Indents   themeIndents   `toml:"indents"`
+	Frames    themeFrames    `toml:"frames"`
+	Title     themeTitle     `toml:"title"`
+	Hints     themeHints     `toml:"hints"`
+	Icons     themeIcons     `toml:"icons"`
+	Scrolling themeScrolling `toml:"scrolling"`
 }
 
 // themeWindow is the initial window size. The window is freely resizable.
@@ -99,26 +102,73 @@ type themeIndents struct {
 }
 
 // themeFrames toggles and styles the frames drawn around interface elements.
+// The title and the hints have their own frame switches in [theme.title] and
+// [theme.hints]; this table configures the shared look and the search/list
+// frames.
 type themeFrames struct {
 	// Enabled is the master switch: false draws no frames at all.
 	Enabled bool `toml:"enabled"`
-	Title   bool `toml:"title"`
 	Search  bool `toml:"search"`
 	List    bool `toml:"list"`
-	Hints   bool `toml:"hints"`
 	// Width is the frame stroke width in dp.
 	Width int `toml:"width"`
 	// Radius is the frame corner radius in dp. 0 draws square corners.
 	Radius int `toml:"radius"`
 }
 
+// themeTitle controls the header at the top of the window.
+type themeTitle struct {
+	// Show toggles the whole header on/off.
+	Show bool `toml:"show"`
+	// Text replaces the default title ("Tablonch"); empty means the app name.
+	Text string `toml:"text"`
+	// Frame draws a frame around the header. It is still subject to the
+	// [theme.frames] master switch.
+	Frame bool `toml:"frame"`
+}
+
 // themeHints controls the footer hints and the search placeholder.
 type themeHints struct {
+	// Show toggles the whole footer on/off (text and frame).
 	Show bool `toml:"show"`
+	// Frame draws a frame around the footer hints.
+	Frame bool `toml:"frame"`
 	// Text replaces the translated keyboard hint in the footer ("" = translation).
 	Text string `toml:"text"`
 	// SearchPlaceholder replaces the placeholder shown in the empty search field.
 	SearchPlaceholder string `toml:"search_placeholder"`
+}
+
+// themeIcons controls the application icons shown in the result rows.
+type themeIcons struct {
+	// Enabled toggles icons on/off; when disabled, rows show the plain text
+	// layout without the icon column.
+	Enabled bool `toml:"enabled"`
+	// Size is the icon size in dp.
+	Size int `toml:"size"`
+	// Theme overrides the icon theme used for lookups. Empty means the icon
+	// theme named by GTK's gtk-icon-theme-name setting (fallback: hicolor).
+	Theme string `toml:"theme"`
+	// Custom maps application names (or binary names/commands) to icon files.
+	Custom []customIcon `toml:"custom"`
+}
+
+// customIcon assigns a custom icon file to a matching application.
+type customIcon struct {
+	// Match is compared case-insensitively with the entry name, the binary
+	// name and the full command; the first match wins.
+	Match string `toml:"match"`
+	// Path is a PNG, JPEG or SVG file; "~" is expanded.
+	Path string `toml:"path"`
+}
+
+// themeScrolling controls the mouse wheel.
+type themeScrolling struct {
+	// Natural inverts the wheel direction (content follows the wheel, like a
+	// touchpad): wheel down moves the list towards the top.
+	Natural bool `toml:"natural"`
+	// Speed is the number of result rows moved per wheel notch.
+	Speed int `toml:"speed"`
 }
 
 // defaultConfigTOML is written when the configuration file is missing.
@@ -187,17 +237,49 @@ row_vertical = 7
 
 [theme.frames]
 enabled = true
-title = true
 search = true
 list = true
-hints = true
 width = 1
 radius = 8
 
+[theme.title]
+# Show the header panel and draw a frame around it.
+show = true
+frame = true
+# Custom title string; empty shows the application name ("Tablonch").
+text = ""
+
 [theme.hints]
 show = true
+frame = true
 text = ""
 search_placeholder = ""
+
+[theme.icons]
+enabled = true
+# Icon size in dp.
+size = 22
+# Icon theme used for lookups; empty takes gtk-icon-theme-name from GTK
+# (fallback: hicolor). Icons are looked up as PNG/JPEG first, then SVG.
+theme = ""
+
+# Custom icons override the theme icon for matching applications. "match" is
+# compared case-insensitively with the application name, the binary name and
+# the command; the first matching rule wins.
+#
+# [[theme.icons.custom]]
+# match = "Firefox"
+# path = "~/Pictures/icons/firefox.png"
+#
+# [[theme.icons.custom]]
+# match = "kitty"
+# path = "/usr/share/icons/hicolor/128x128/apps/kitty.png"
+
+[theme.scrolling]
+# Natural inverts the mouse wheel direction (touchpad-like).
+natural = false
+# Rows moved per mouse-wheel notch.
+speed = 1
 
 # Manually added entries: they behave like any other launcher entry.
 # Uncomment and edit to add your own commands.
@@ -227,8 +309,11 @@ func defaultThemeConfig() themeConfig {
 			Row:            12,
 			RowVertical:    7,
 		},
-		Frames: themeFrames{Enabled: true, Title: true, Search: true, List: true, Hints: true, Width: 1, Radius: 8},
-		Hints:  themeHints{Show: true},
+		Frames:    themeFrames{Enabled: true, Search: true, List: true, Width: 1, Radius: 8},
+		Title:     themeTitle{Show: true, Frame: true},
+		Hints:     themeHints{Show: true, Frame: true},
+		Icons:     themeIcons{Enabled: true, Size: 22},
+		Scrolling: themeScrolling{Speed: 1},
 	}
 }
 
@@ -362,8 +447,25 @@ func (t *themeConfig) normalize() {
 	t.Frames.Width = clampInt(t.Frames.Width, 0, 0, 12, def.Frames.Width)
 	t.Frames.Radius = clampInt(t.Frames.Radius, 0, 0, 64, def.Frames.Radius)
 
+	t.Title.Text = strings.TrimSpace(t.Title.Text)
+
 	t.Hints.Text = strings.TrimSpace(t.Hints.Text)
 	t.Hints.SearchPlaceholder = strings.TrimSpace(t.Hints.SearchPlaceholder)
+
+	t.Icons.Size = clampInt(t.Icons.Size, 0, 12, 96, def.Icons.Size)
+	t.Icons.Theme = strings.TrimSpace(t.Icons.Theme)
+	custom := t.Icons.Custom[:0]
+	for _, ic := range t.Icons.Custom {
+		ic.Match = strings.TrimSpace(ic.Match)
+		ic.Path = strings.TrimSpace(expandHome(ic.Path))
+		if ic.Match == "" || ic.Path == "" {
+			continue
+		}
+		custom = append(custom, ic)
+	}
+	t.Icons.Custom = custom
+
+	t.Scrolling.Speed = clampInt(t.Scrolling.Speed, 0, 1, 20, def.Scrolling.Speed)
 }
 
 // clampInt: when v is zero, use def; otherwise clamp v into [lo,hi].

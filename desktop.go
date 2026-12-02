@@ -19,6 +19,11 @@ type Entry struct {
 	Exec string
 	Path string
 
+	// Icon is the value of the Icon= key of a .desktop file: an icon name
+	// looked up in the icon theme, or an absolute path. Empty for entries that
+	// have no icon of their own (PATH binaries, AppImages).
+	Icon string
+
 	// Precomputed search keys: filled during scanning so that strings.ToLower is
 	// not called for every entry on every keystroke.
 	nameLower string
@@ -243,6 +248,8 @@ func parseDesktopFile(path string) (Entry, bool) {
 			}
 		case "Exec":
 			entry.Exec = val
+		case "Icon":
+			entry.Icon = strings.TrimSpace(val)
 		case "NoDisplay":
 			noDisplay = val == "true"
 		case "Hidden":

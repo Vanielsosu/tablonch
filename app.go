@@ -2,6 +2,9 @@ package main
 
 import (
 	"image"
+	"math"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -27,6 +30,10 @@ type eventMsg interface{ isEventMsg() }
 
 func (binNamesMsg) isEventMsg()    {}
 func (flagsLoadedMsg) isEventMsg() {}
+func (iconReadyMsg) isEventMsg()   {}
+
+// iconReadyMsg tells the UI thread that a background icon load finished.
+type iconReadyMsg struct{}
 
 const (
 	minWindowWidth  = 360
@@ -52,15 +59,22 @@ type App struct {
 	scrollPx float32
 	hover    int
 
+	// icons caches decoded application icons; loading happens in the
+	// background so that the first frame never waits for disk or SVG.
+	icons *iconCache
+
+	// Scrollbar drag state: dragging starts when the scrollbar is pressed and
+	// sbGrab is the offset of the press inside the thumb.
+	sbDrag       bool
+	sbGrab       int
+	manualScroll bool
+
 	syncEditor bool
 	refocus    bool
 
 	msgCh     chan eventMsg
 	closeOnce sync.Once
 	quitFlag  bool
-
-	lastClick    time.Time
-	lastClickRow int
 
 	perf *perfProfiler
 
@@ -79,6 +93,7 @@ func newApp(m model, th *Theme, cfg config, perf *perfProfiler) *App {
 		hover:   -1,
 		msgCh:   make(chan eventMsg, 64),
 		perf:    perf,
+		icons:   newIconCache(),
 	}
 	a.mat = &material.Theme{
 		Shaper: th.Fonts.Shaper,
@@ -122,7 +137,12 @@ func (a *App) buildFilters() {
 	a.pointerFilters = []event.Filter{
 		pointer.Filter{
 			Target: &a.listTag,
-			Kinds:  pointer.Press | pointer.Move | pointer.Enter | pointer.Leave | pointer.Scroll,
+			Kinds: pointer.Press | pointer.Release | pointer.Move | pointer.Drag |
+				pointer.Enter | pointer.Leave | pointer.Scroll,
+			// The zero ScrollRange would clamp every wheel delta to 0, so the
+			// ranges must be explicit or wheel scrolling never arrives.
+			ScrollX: pointer.ScrollRange{Min: -1e6, Max: 1e6},
+			ScrollY: pointer.ScrollRange{Min: -1e6, Max: 1e6},
 		},
 	}
 }
@@ -190,13 +210,104 @@ func (a *App) frame(gtx layout.Context) {
 		if txt := a.editor.Text(); txt != a.m.filter {
 			t0 := time.Now()
 			a.m.SetQuery(txt)
+			a.manualScroll = false
 			a.perf.recordRefilter(time.Since(t0))
 		}
 	}
 
 	a.geom = a.layout(gtx)
 	a.ensureVisible()
+	a.requestIcons(gtx)
 	a.perf.recordBuild(time.Since(start))
+}
+
+// preloadIcons loads the icons of the visible rows synchronously. It is used by
+// the offscreen screenshot renderer, which has no event loop to deliver the
+// background icon loads.
+func (a *App) preloadIcons(gtx layout.Context) {
+	th := a.th
+	if !th.Icons.Enabled || a.icons == nil {
+		return
+	}
+	px := gtx.Dp(unit.Dp(th.Icons.Size))
+	if px < 1 {
+		return
+	}
+	start, end := a.scroll, a.scroll+a.geom.rows+2
+	if end > len(a.m.filtered) {
+		end = len(a.m.filtered)
+	}
+	for i := start; i < end; i++ {
+		if i < 0 {
+			continue
+		}
+		e := a.m.filtered[i]
+		name, ok := iconSource(e, th.Icons.Custom)
+		if !ok {
+			continue
+		}
+		key := iconKey{name: name, px: px}
+		if _, found := a.icons.get(key); found {
+			continue
+		}
+		path := name
+		if !filepath.IsAbs(path) {
+			path = resolveIconFile(path, th.Icons.Theme, th.Icons.Dirs, px)
+		}
+		if path == "" {
+			a.icons.finish(key, nil, os.ErrNotExist)
+			continue
+		}
+		img, err := loadIconFile(path, px)
+		a.icons.finish(key, img, err)
+	}
+}
+
+// requestIcons schedules background decoding for the icons of the visible
+// rows. Until an icon is ready the row draws a monogram placeholder.
+func (a *App) requestIcons(gtx layout.Context) {
+	th := a.th
+	if !th.Icons.Enabled || a.icons == nil {
+		return
+	}
+	px := gtx.Dp(unit.Dp(th.Icons.Size))
+	if px < 1 {
+		return
+	}
+	start, end := a.scroll, a.scroll+a.geom.rows+2
+	if end > len(a.m.filtered) {
+		end = len(a.m.filtered)
+	}
+	for i := start; i < end; i++ {
+		if i < 0 {
+			continue
+		}
+		e := a.m.filtered[i]
+		name, ok := iconSource(e, th.Icons.Custom)
+		if !ok {
+			continue
+		}
+		key := iconKey{name: name, px: px}
+		if !a.icons.begin(key) {
+			continue
+		}
+		go func(key iconKey, path string) {
+			if !filepath.IsAbs(path) {
+				if resolved := resolveIconFile(path, a.th.Icons.Theme, a.th.Icons.Dirs, key.px); resolved != "" {
+					path = resolved
+				} else {
+					a.icons.finish(key, nil, os.ErrNotExist)
+					a.msgCh <- iconReadyMsg{}
+					a.win.Invalidate()
+					return
+				}
+			}
+			img, err := loadIconFile(path, key.px)
+			a.icons.finish(key, img, err)
+			a.msgCh <- iconReadyMsg{}
+			a.win.Invalidate()
+		}(key, name)
+	}
 }
 
 // setEditorText replaces the editor content and puts the caret at the end.
@@ -246,6 +357,11 @@ func (a *App) handleKeys(gtx layout.Context) {
 			// Ctrl+C and Ctrl+Q are matched by their filters only with the
 			// control modifier pressed.
 			a.quit()
+		}
+		switch ke.Name {
+		case key.NameUpArrow, key.NameDownArrow, key.NamePageUp, key.NamePageDown,
+			key.NameHome, key.NameEnd:
+			a.manualScroll = false
 		}
 		a.perf.recordKeystroke(time.Since(t0))
 	}
@@ -308,6 +424,8 @@ func (a *App) fetchMessages() {
 			case flagsLoadedMsg:
 				a.m.applyFlags(m)
 				a.syncEditor = true
+			case iconReadyMsg:
+				// The icon is already in the cache; the frame below draws it.
 			}
 		default:
 			return
@@ -315,7 +433,8 @@ func (a *App) fetchMessages() {
 	}
 }
 
-// handlePointer handles clicks, hover and scrolling inside the result list.
+// handlePointer handles clicks, hover, wheel scrolling and scrollbar dragging
+// inside the result list.
 func (a *App) handlePointer(gtx layout.Context) {
 	for {
 		ev, ok := gtx.Event(a.pointerFilters...)
@@ -329,36 +448,100 @@ func (a *App) handlePointer(gtx layout.Context) {
 		pos := image.Pt(int(pe.Position.X), int(pe.Position.Y))
 		switch pe.Kind {
 		case pointer.Press:
-			if !pe.Buttons.Contain(pointer.ButtonPrimary) || !pos.In(a.geom.list) {
+			if pe.Buttons&pointer.ButtonPrimary == 0 {
 				continue
 			}
-			idx := a.rowAt(pos)
-			if idx < 0 {
-				continue
-			}
-			a.m.SelectRow(idx)
-			now := gtx.Now
-			double := !a.lastClick.IsZero() &&
-				now.Sub(a.lastClick) < 450*time.Millisecond &&
-				a.lastClickRow == idx
-			a.lastClick = now
-			a.lastClickRow = idx
-			a.refocus = true
-			if double {
+			if a.pressAt(pos) {
 				a.activate()
 			}
+		case pointer.Release:
+			a.handlePointerRelease()
 		case pointer.Move:
+			if a.sbDrag {
+				a.dragScrollbar(pos)
+				continue
+			}
 			if pos.In(a.geom.list) {
 				a.hover = a.rowAt(pos)
 			} else {
 				a.hover = -1
 			}
+		case pointer.Drag:
+			if a.sbDrag {
+				a.dragScrollbar(pos)
+			}
 		case pointer.Leave:
 			a.hover = -1
+			a.sbDrag = false
 		case pointer.Scroll:
 			a.scrollBy(pe.Scroll.Y)
 		}
 	}
+}
+
+// pressAt handles a primary-button press. It returns true when the entry under
+// the cursor must be launched. A press on the scrollbar starts a drag instead.
+func (a *App) pressAt(pos image.Point) bool {
+	g := a.geom
+	if !pos.In(g.list) {
+		return false
+	}
+	if g.scrollbar.Empty() == false && pos.In(g.scrollbar.Inset(-gtxPad)) {
+		a.sbDrag = true
+		a.sbGrab = pos.Y - g.scrollThumb.Min.Y
+		if a.sbGrab < 0 || a.sbGrab > g.scrollThumb.Dy() {
+			// Press on the track: jump so that the thumb centers on the pointer.
+			a.sbGrab = g.scrollThumb.Dy() / 2
+		}
+		a.dragScrollbar(pos)
+		return false
+	}
+	idx := a.rowAt(pos)
+	if idx < 0 {
+		return false
+	}
+	a.m.SelectRow(idx)
+	a.hover = idx
+	a.refocus = true
+	a.manualScroll = false
+	// A click on an entry runs it: the launcher is a "click and go" window and
+	// the selected row is already the target of Enter.
+	return true
+}
+
+// gtxPad is the extra hit area around the scrollbar in pixels.
+const gtxPad = 2
+
+// dragScrollbar scrolls the list so that the thumb follows the pointer.
+func (a *App) dragScrollbar(pos image.Point) {
+	g := a.geom
+	track := g.scrollbar
+	if track.Empty() || g.scrollThumb.Empty() {
+		return
+	}
+	maxScroll := len(a.m.filtered) - g.rows
+	if maxScroll <= 0 {
+		return
+	}
+	span := track.Dy() - g.scrollThumb.Dy()
+	if span <= 0 {
+		return
+	}
+	rel := pos.Y - a.sbGrab - track.Min.Y
+	if rel < 0 {
+		rel = 0
+	}
+	if rel > span {
+		rel = span
+	}
+	a.scroll = int(math.Round(float64(rel) * float64(maxScroll) / float64(span)))
+	a.manualScroll = true
+	a.clampScroll()
+}
+
+// handlePointerRelease ends a scrollbar drag.
+func (a *App) handlePointerRelease() {
+	a.sbDrag = false
 }
 
 // rowAt returns the index of the entry under pos, or -1.
@@ -381,19 +564,38 @@ func (a *App) rowAt(pos image.Point) int {
 	return idx
 }
 
-// scrollBy scrolls the list by a pixel amount (positive = down).
+// scrollDirection returns the effective wheel delta for the configured
+// scrolling mode: positive scrolls towards the end of the list.
+func (a *App) scrollDirection(dy float32) float32 {
+	if a.th.Scrolling.Natural {
+		return -dy
+	}
+	return dy
+}
+
+// wheelNotch is the scroll delta of one mouse-wheel notch. X11 sends ±10 for
+// one notch, Wayland and trackpads send fractions of it, so the value is
+// always converted to notches before it is applied.
+const wheelNotch = 10
+
+// scrollBy scrolls the list by a wheel delta (positive = down). One notch
+// moves [theme.scrolling] rows and natural scrolling inverts the direction.
 func (a *App) scrollBy(dy float32) {
-	rowH := float32(a.geom.rowH)
-	if rowH <= 0 {
+	if a.geom.rows <= 0 {
 		return
 	}
-	a.scrollPx += dy * 3
-	shift := int(a.scrollPx / rowH)
+	speed := float32(a.th.Scrolling.Speed)
+	if speed < 1 {
+		speed = 1
+	}
+	a.scrollPx += a.scrollDirection(dy) / wheelNotch * speed
+	shift := int(a.scrollPx)
 	if shift == 0 {
 		return
 	}
-	a.scrollPx -= float32(shift) * rowH
+	a.scrollPx -= float32(shift)
 	a.scroll += shift
+	a.manualScroll = true
 	a.clampScroll()
 }
 
@@ -411,9 +613,14 @@ func (a *App) clampScroll() {
 	}
 }
 
-// ensureVisible scrolls the list so the cursor is on screen.
+// ensureVisible scrolls the list so the cursor is on screen. While the user is
+// scrolling with the wheel or dragging the scrollbar the view is left alone,
+// otherwise the selection would snap back on every frame.
 func (a *App) ensureVisible() {
 	a.clampScroll()
+	if a.manualScroll {
+		return
+	}
 	rows := a.geom.rows
 	if rows <= 0 {
 		return

@@ -161,12 +161,20 @@ func printThemeInfo(m model, th *Theme) {
 		th.Indents.Window, th.Indents.Content, th.Indents.Search, th.Indents.SearchVertical,
 		th.Indents.Row, th.Indents.RowVertical)
 	fmt.Printf("  frames:\n")
-	fmt.Printf("    enabled %v · title %v · search %v · list %v · hints %v · width %d px · radius %d px\n",
-		th.Frames.Enabled, th.Frames.Title, th.Frames.Search, th.Frames.List, th.Frames.Hints,
+	fmt.Printf("    enabled %v · search %v · list %v · width %d px · radius %d px\n",
+		th.Frames.Enabled, th.Frames.Search, th.Frames.List,
 		th.Frames.Width, th.Frames.Radius)
+	fmt.Printf("  title:\n")
+	fmt.Printf("    show %v · frame %v · text %q\n",
+		th.Title.Show, th.Title.Frame, th.Title.Text)
 	fmt.Printf("  hints:\n")
-	fmt.Printf("    show %v · placeholder %q · text %q\n",
-		th.Hints.Show, th.Hints.Placeholder, th.Hints.Text)
+	fmt.Printf("    show %v · frame %v · placeholder %q · text %q\n",
+		th.Hints.Show, th.Hints.Frame, th.Hints.Placeholder, th.Hints.Text)
+	fmt.Printf("  icons:\n")
+	fmt.Printf("    enabled %v · size %d dp · theme %s · custom %d · roots %d\n",
+		th.Icons.Enabled, th.Icons.Size, th.Icons.Theme, len(th.Icons.Custom), len(th.Icons.Dirs))
+	fmt.Printf("  scrolling:\n")
+	fmt.Printf("    natural %v · speed %d\n", th.Scrolling.Natural, th.Scrolling.Speed)
 	fmt.Printf("  window:      %d x %d dp\n", th.Width, th.Height)
 	if len(th.Notes) > 0 {
 		fmt.Printf("  notes:\n")

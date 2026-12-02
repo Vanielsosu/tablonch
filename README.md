@@ -4,8 +4,9 @@ A native GUI application launcher for X11 and Wayland, written in Go with
 [Gio](https://gioui.org). Type to search, press <kbd>Enter</kbd> to run. The
 launcher reads `.desktop` files, Flatpak, Snap and Nix application directories
 plus local `*.appimage` files, ranks results by how well they match, completes
-command names and `man` flags with <kbd>Tab</kbd>, and can switch the keyboard
-layout to `en_us` when it opens.
+command names and `man` flags with <kbd>Tab</kbd>, draws application icons from
+the desktop icon theme, and can switch the keyboard layout to `en_us` when it
+opens.
 
 Tablonch is a fork of [golauncher](https://github.com/Vanielsosu/golauncher):
 the search engine, application discovery, launching and keyboard-layout code is
@@ -16,8 +17,10 @@ with Gio, with a themeable look that can inherit the GTK colors of the desktop.
 
 ![Tablonch with the default theme](docs/screenshot.png)
 
-The same launcher with an explicit light theme (`docs/screenshot-light.png` is
-in this repository) and with a fully custom dark/orange theme:
+The same launcher with an explicit light theme and natural scrolling
+(`docs/screenshot-light.png`), and with a fully custom dark/orange theme: a
+custom title string, icons from `breeze-dark`, a custom icon override for one
+entry, the hints frame switched off and a three-row wheel step:
 
 ![Tablonch with a custom theme](docs/screenshot-custom.png)
 
@@ -26,8 +29,8 @@ in this repository) and with a fully custom dark/orange theme:
 | | golauncher (TUI) | Tablonch (GUI) |
 | :-- | :-- | :-- |
 | rendering | text cells in a terminal emulator | drawn directly by Gio: panels, rounded frames, colors, variable fonts |
-| input | keyboard only | keyboard, mouse hover/click, double click to run, scroll wheel |
-| appearance | one lipgloss style | GTK theme inheritance + full per-element theming |
+| input | keyboard only | keyboard, mouse hover and click (a click runs the entry), wheel scrolling, draggable scrollbar |
+| appearance | one lipgloss style | GTK theme inheritance + per-element theming + themed application icons |
 | window | the terminal window | its own native window (CPU rendering, no GPU required) |
 | startup | shell + terminal + TUI | binary → window, no terminal involved |
 
@@ -48,19 +51,27 @@ Gio, the TOML parser and their transitive packages.
 - Arrow keys pin the selection: after <kbd>↑</kbd>/<kbd>↓</kbd> (or PgUp/PgDn,
   Home/End) <kbd>Enter</kbd> launches exactly the highlighted item and never
   substitutes a fuzzy match.
-- Mouse support: hover highlights, click selects, double click runs, the wheel
-  scrolls the list, the search field is clickable and the caret is editable.
+- Mouse support: hover highlights a row, a single click runs it, the wheel
+  scrolls the list, the scrollbar can be dragged or clicked, and the search field
+  is clickable and editable.
+- Application icons from the desktop icon theme (PNG, JPEG and SVG; the GTK
+  icon theme is preferred, `hicolor`/`Adwaita`/`breeze` are fallbacks), with a
+  monogram placeholder when no icon is installed and per-application custom
+  icons from the configuration.
+- Scroll settings: the wheel step and natural (inverted) scrolling are
+  configurable; the scrollbar is a rounded pill that stays inside the list frame.
 - Optional keyboard-layout switch to `en_us` on start, with an option to restore
   the previous layout on exit.
 - UTF-8 input (Cyrillic included), paste, Home/End/Delete editing.
 - Themeable interface: colors (GTK theme colors by default, or any `#hex`,
   `rgb()`, `rgba()`), indents of every panel (including the search field),
-  frames for every element, footer hints and placeholder text, and a font family
-  and size per role.
+  frames for every element (including the title and hints switches), a custom
+  title string, footer hints and placeholder text, application icons (on/off,
+  size, icon theme, per-app overrides) and a font family and size per role.
 - Configuration file with interface language (English, Russian, French, Spanish,
   German, Italian, Portuguese, Chinese, Japanese, Korean), extra binary
   directories, custom entries and a favorites list.
-- No daemon: the window is ready in ~55 ms cold, and a frame (rebuild + upload)
+- No daemon: the window is ready in ~39 ms cold, and a frame (rebuild + upload)
   takes ~0.1 ms of CPU, so typing is immediate.
 
 ## Requirements
@@ -69,7 +80,7 @@ Gio, the TOML parser and their transitive packages.
 
 | Dependency | Why it is needed | Install |
 | :-- | :-- | :-- |
-| Go **1.24+** | compiler (`go build`) | `pacman -S go` / `apt install golang-go` / `dnf install golang` / `nix-shell -p go` |
+| Go **1.26+** | compiler (`go build`); the SVG icon decoder requires Go 1.26 | `pacman -S go` / `apt install golang-go` / `dnf install golang` / `nix-shell -p go` |
 | A C compiler (cgo) + pkg-config | Gio talks to X11/Wayland/EGL through cgo | `pacman -S gcc pkgconf` / `apt install build-essential pkg-config` / `dnf groupinstall "Development Tools"` |
 | X11 / Wayland / EGL / xkbcommon headers | windowing, input, clipboard, OpenGL ES context | see the per-distro command below |
 | Network access | first build downloads the modules pinned in `go.sum` | only the first build; later builds use the module cache |
@@ -104,6 +115,7 @@ required.
 | :-- | :-- | :-- |
 | An X11 or Wayland session | the launcher window | comes with your desktop |
 | A GTK 3 theme *(optional)* | default colors from the desktop | usually already installed; Breeze, Adwaita, … |
+| A desktop icon theme *(optional)* | application icons | `hicolor`, Adwaita, breeze; icon themes are usually already installed |
 | fontconfig + a font with the glyphs of your language | readable text | the font tooling and the fonts below |
 | `man` from `man-db` *(optional)* | <kbd>Tab</kbd> completion of command flags | `pacman -S man-db` / `apt install man-db` / `dnf install man-db` |
 | `mmsg`, `swaymsg`, `niri`, `hyprctl`, `xkblayout-state` or `xkb-switch` *(optional)* | keyboard-layout switching | comes with your compositor; on X11 `pacman -S xkb-switch` / `apt install xkb-switch` |
@@ -163,8 +175,9 @@ install -Dm755 tablonch ~/.local/bin/tablonch   # per user
 sudo install -Dm755 tablonch /usr/local/bin/tablonch
 ```
 
-The stripped binary is ~9.5 MB (the old TUI binary was ~6.6 MB); the extra size
-is Gio's renderer, the embedded fallback font and the X11/Wayland/EGL glue.
+The stripped binary is ~10.7 MB (the old TUI binary was ~6.6 MB); the extra size
+is Gio's renderer, the embedded fallback font, the X11/Wayland/EGL glue and the
+SVG icon decoder.
 
 ## Usage
 
@@ -199,9 +212,10 @@ it.
 | <kbd>Enter</kbd> | run the highlighted entry, or the typed command line if it contains arguments or flags |
 | <kbd>Esc</kbd> / <kbd>Ctrl+C</kbd> / <kbd>Ctrl+Q</kbd> | quit |
 | mouse over the list | highlight a row |
-| click a row / double click | select it / run it |
-| wheel | scroll the list |
-| click the search field | focus it (clicking the list also returns focus to the search field) |
+| click a row | run it (and keep the search field focused) |
+| drag the scrollbar / click the scrollbar track | scroll the list with the mouse |
+| wheel | scroll the list; [theme.scrolling] `natural` inverts the direction and `speed` sets the rows per notch |
+| click the search field | focus it |
 
 ### Search and selection
 
@@ -226,9 +240,10 @@ changes.
 
 ## Theming
 
-The interface is made of five framed elements: **title** (the product header),
-**search** field, **list**, **hints** footer and the **message** line (errors
-and status messages). Every one of them has its own frame switch, and the
+The interface is made of five elements: **title** (the header), **search**
+field, **list**, **hints** footer and the **message** line (errors and status
+messages). Each element has its own frame switch — the search and list frames in
+`[theme.frames]`, the title and hints frames in their own tables — and the
 spacing is controlled by named indents.
 
 ```text
@@ -306,19 +321,26 @@ system's text scaling factor.
 | `[theme.frames]` key | Default | Meaning |
 | :-- | :-- | :-- |
 | `enabled` | `true` | master switch: when `false`, no element is framed |
-| `title` / `search` / `list` / `hints` | `true` | draw the frame of that element |
+| `search` / `list` | `true` | draw the frame of that element |
 | `width` | 1 | border width in px |
 | `radius` | 8 | corner radius in px |
+
+| `[theme.title]` key | Default | Meaning |
+| :-- | :-- | :-- |
+| `show` | `true` | show the title panel at all |
+| `text` | `""` | header text (empty = the product name, `Tablonch`) |
+| `frame` | `true` | draw the frame around the title panel |
+
+| `[theme.hints]` key | Default | Meaning |
+| :-- | :-- | :-- |
+| `show` | `true` | show the footer hints (text and frame) |
+| `frame` | `true` | draw the frame around the footer hints |
+| `text` | `""` | override the footer text (empty = localized default) |
+| `search_placeholder` | `""` | search field placeholder (empty = localized default) |
 
 The search field uses the accent color for its border while it has focus and
 `border_unfocused` otherwise; the active row gets the `selection` fill plus a
 3 px accent bar, so it is visible even with low-contrast selections.
-
-| `[theme.hints]` key | Default | Meaning |
-| :-- | :-- | :-- |
-| `show` | `true` | show the footer hints panel |
-| `text` | `""` | override the footer text (empty = localized default) |
-| `search_placeholder` | `""` | search field placeholder (empty = localized default) |
 
 | `[theme.fonts]` key | Default | Meaning |
 | :-- | :-- | :-- |
@@ -333,6 +355,59 @@ Fonts are resolved with fontconfig (`fc-match <family>:style=Regular` and
 `:style=Bold`); if the family is not installed, fontconfig's substitute is used
 and a note is added to `-print-theme` output. The embedded Go font is always the
 final fallback face.
+
+### Icons
+
+Icons are read from the desktop icon theme. The lookup order is: an explicit
+`[[theme.icons.custom]]` entry, then the `Icon=` value of the `.desktop` file
+(or the application file name for AppImages), resolved against the configured
+icon theme and finally against the standard fallback themes:
+
+1. `[theme.icons] theme` (when set);
+2. the GTK icon theme (`gtk-icon-theme-name` from `settings.ini`);
+3. `hicolor`, `Adwaita`, `breeze`, `breeze-dark`.
+
+For each theme the icon is looked up in `~/.local/share/icons`,
+`$XDG_DATA_DIRS/icons` and `/usr/share/icons` (plus the Flatpak/Snap icon
+exports), in the size closest to the configured icon size and in
+`scalable/apps` for SVG icons. `$XDG_DATA_DIRS/pixmaps` is used as a last resort.
+PNG, JPEG and SVG files are supported. Icons are decoded and scaled in
+background goroutines, cached by name and size, and never block a frame; while
+an icon is missing the row shows a rounded monogram with the first letter of the
+entry.
+
+| `[theme.icons]` key | Default | Meaning |
+| :-- | :-- | :-- |
+| `enabled` | `true` | draw application icons |
+| `size` | 22 | icon size in dp; the row height grows when the icons are taller than the text |
+| `theme` | GTK icon theme, else `hicolor` | icon theme name to look in first |
+| `[[theme.icons.custom]]` | `[]` | per-application overrides |
+| `[[theme.icons.custom]].match` | required | application name, binary name or the command line, matched case-insensitively |
+| `[[theme.icons.custom]].path` | required | path to a PNG/JPEG/SVG file; `~` is expanded |
+
+```toml
+[theme.icons]
+enabled = true
+size = 26
+theme = "breeze-dark"
+
+# Use the distribution logo instead of Bionic's own icon.
+[[theme.icons.custom]]
+match = "Bionic"
+path = "/usr/share/pixmaps/archlinux-logo.png"
+```
+
+### Scrolling
+
+The mouse wheel scrolls the list in whole rows; clicking the scrollbar track
+jumps to that position and dragging the thumb scrolls smoothly. Keyboard
+navigation (<kbd>PgUp</kbd>/<kbd>PgDn</kbd>, arrows) always keeps the selection
+visible, while manual scrolling is not undone by the selected row.
+
+| `[theme.scrolling]` key | Default | Meaning |
+| :-- | :-- | :-- |
+| `natural` | `false` | invert the wheel direction (content follows the fingers, like touchpads) |
+| `speed` | 1 | rows scrolled per wheel notch, 1–20 |
 
 ### Full example
 
@@ -378,16 +453,33 @@ enabled = true
 list = true
 radius = 14
 
+[theme.title]
+text = "Tablonch · запуск приложений"
+
 [theme.hints]
+frame = false
 text = "↑↓ выбор · Tab дополнение · Enter запуск · Esc выход"
 search_placeholder = "Что запустить?"
+
+[theme.icons]
+enabled = true
+size = 26
+theme = "breeze-dark"
+
+[[theme.icons.custom]]
+match = "Bionic"
+path = "/usr/share/pixmaps/archlinux-logo.png"
+
+[theme.scrolling]
+natural = false
+speed = 3
 ```
 
 `tablonch -print-theme` shows exactly what was resolved, including where the
 colors came from:
 
 ```text
-Tablonch 0.1.0 theme
+Tablonch 0.2.0 theme
   source:      GTK theme Breeze-Dark (/usr/share/themes/Breeze-Dark/gtk-3.0/gtk.css)
   dark:        true
   colors:
@@ -406,9 +498,17 @@ Tablonch 0.1.0 theme
   indents:
     window 18 · content 12 · search 14 (v 10) · row 12 (v 7) dp
   frames:
-    enabled true · title true · search true · list true · hints true · width 1 px · radius 8 px
+    enabled true · search true · list true · width 1 px · radius 8 px
+  title:
+    show true · frame true · text "Tablonch"
   hints:
-    show true · placeholder "Search…" · text ""
+    show true · frame true · placeholder "" · text ""
+  icons:
+    enabled true · size 22 dp · theme breeze-dark · custom 0 · roots 7
+  scrolling:
+    natural false · speed 1
+  window:      760 x 560 dp
+  entries:     51 (favorites pinned: 0)
 ```
 
 ## Configuration
@@ -451,8 +551,11 @@ keywords = ["mytool", "tool"]
 | `[theme.colors]` | table | — | colors, see [Where the colors come from](#where-the-colors-come-from) |
 | `[theme.fonts]` | table | — | families and sizes, see [Frames, hints and fonts](#frames-hints-and-fonts) |
 | `[theme.indents]` | table | — | spacing, see [Indents](#indents) |
-| `[theme.frames]` | table | — | frames for every element, see above |
-| `[theme.hints]` | table | — | footer hints and placeholder |
+| `[theme.frames]` | table | — | search/list frames, width and radius, see above |
+| `[theme.title]` | table | — | title panel: `show`, `text`, `frame` |
+| `[theme.hints]` | table | — | footer hints: `show`, `frame`, `text`, `search_placeholder` |
+| `[theme.icons]` | table | — | application icons: `enabled`, `size`, `theme`, `[[theme.icons.custom]]` overrides |
+| `[theme.scrolling]` | table | — | `natural` direction and wheel `speed` |
 
 Notes:
 
@@ -587,11 +690,12 @@ check the syntax for your version.
 
 Measured on an AMD Ryzen 9 5950X (32 threads) under X11 with Mesa's software
 renderer (llvmpipe — the window is drawn on the CPU here; a real GPU only helps
-the final upload). Reproduce with:
+the final upload). The GUI and the old TUI were benchmarked back to back in the
+same session. Reproduce with:
 
 ```sh
-go test -run XXX -bench . -benchmem -benchtime 2s   # micro-benchmarks
-./tablonch -perf -perf-frames 300 -perf-out report.json   # live frame report
+go test -run XXX -bench . -benchmem -benchtime 1s   # micro-benchmarks
+./tablonch -perf -perf-frames 240 -perf-out report.json   # live frame report
 ./tablonch -timing                                        # startup stages (stderr)
 ./tablonch -screenshot shot.png                           # off-screen render
 ```
@@ -600,43 +704,48 @@ go test -run XXX -bench . -benchmem -benchtime 2s   # micro-benchmarks
 
 | Benchmark | Tablonch (GUI) | golauncher (TUI) |
 | :-- | --: | --: |
-| Scan `.desktop` files | 733 µs, 1.0 MB, 9.3k allocs | 738 µs, 1.0 MB, 9.3k allocs |
-| Scan `$PATH` binaries | 1.34 ms, 464 kB, 6.3k allocs | 1.36 ms, 464 kB, 6.3k allocs |
-| Build the initial model (full scan) | 860 µs, 1.0 MB, 9.9k allocs | 875 µs, 1.0 MB, 9.9k allocs |
-| Refilter one query | 2.3 µs, 4.8 kB, 3 allocs | 2.2 µs, 4.8 kB, 3 allocs |
-| Keystroke → updated UI | **116 µs, 33 kB, 3 allocs** | 198 µs, 160 kB, 21 allocs |
-| Launch a process | 178 µs | shared code |
+| Scan `.desktop` files | 880 µs, 1.01 MB, 9.3k allocs | 882 µs, 1.03 MB, 9.3k allocs |
+| Scan `$PATH` binaries | 1.49 ms, 464 kB, 6.3k allocs | 1.59 ms, 464 kB, 6.3k allocs |
+| Build the initial model (full scan) | 1.01 ms, 1.03 MB, 9.9k allocs | 1.08 ms, 1.06 MB, 9.9k allocs |
+| Refilter one query | 2.7 µs, 5.6 kB, 3 allocs | 2.5 µs, 4.8 kB, 3 allocs |
+| Keystroke → updated UI (median of 5 runs) | **65 µs, 20 kB, 3 allocs** | 94 µs, 85 kB, 21 allocs |
+| Launch a process | 173 µs | 183 µs |
+| Tab completion (binary/flags) | 17.6 µs | — |
+| Icon file resolution (theme lookup) | 145 µs, done in the background | — |
 
-The engine is unchanged and benchmarks within noise; the new GUI rebuilds a
-complete frame in **about 1.7× less CPU and 4.6× less memory per keystroke**
-than bubbletea+lipgloss, which had to format the whole view as an ANSI string.
+The engine is unchanged and benchmarks within noise (the scan times move by a
+few percent between runs). The new GUI rebuilds a complete frame in **about
+1.45× less CPU and 4.2× less memory per keystroke** than bubbletea+lipgloss,
+which had to format the whole view as an ANSI string. Icon lookup is the only
+new filesystem work; it runs off the UI goroutine, is cached per name and size,
+and never shows up in the frame budget.
 
 ### GUI-specific costs
 
 | Measurement | Result |
 | :-- | --: |
-| Startup → first frame (cold) | 55.6 ms |
-| — config load | 4.4 ms |
-| — theme + GTK color resolution | 1.0 ms |
-| — fontconfig lookup + font parsing | 10.2 ms |
-| — Gio text shaper initialization | 29.9 ms |
-| — `.desktop`/`$PATH` scan | 0.8 ms |
-| — process spawn, window creation, EGL context, first upload | ~5 ms (remainder) |
-| Frame build (layout of the whole interface) | 33.6 µs in isolation, 0.10 ms measured live (p50 0.05 ms, p95 0.13 ms) |
-| Frame build after scrolling | 16.5 µs |
-| Live refilter on every simulated keystroke | 9.2 µs average |
-| Headless frame render (software rasterizer) | 4.75 ms |
+| Startup → first frame (cold) | **38.8 ms** |
+| — config load | 4.7 ms |
+| — theme resolution, GTK color parse, fontconfig, Gio shaper | 28.4 ms |
+| — `.desktop`/`$PATH` scan | 1.9 ms |
+| — process spawn, window creation, EGL context, first upload | ~4 ms (remainder) |
+| Frame build (layout of the whole interface, live) | 0.095 ms avg, p50 0.038 ms, p95 0.104 ms |
+| Frame build, isolated benchmark | 45 µs |
+| Frame build after scrolling | 19.6 µs |
+| Live refilter on every simulated keystroke | 4.8 µs average |
+| Headless frame render (software rasterizer) | 5.56 ms |
 | TUI first paint for comparison (pty) | 2.3 ms |
-| Binary size | 9.5 MB (stripped) vs 6.6 MB TUI |
+| Binary size | 10.7 MB (stripped) vs 6.6 MB TUI |
 
 The cold-start gap against the TUI is the price of a real window: Gio must parse
-the fonts and initialize its shaper and EGL context before the first frame. After
-that, a keystroke costs tens of microseconds — far below a display refresh — and
-the CPU stays idle while the window is open (there is no polling loop; frames are
-only produced when something changes).
+the fonts, initialize its shaper and create an EGL context before the first
+frame. After that, a keystroke costs tens of microseconds — far below a display
+refresh — and the CPU stays idle while the window is open (there is no polling
+loop; frames are only produced when something changes).
 
 Theme resolution is a pure function and includes the GTK CSS parse: ~15 ms with
-cold caches, ~1 ms for the GTK part when warm.
+cold caches, ~1 ms for the GTK part when warm; application icons are decoded
+lazily, so the first frames are not delayed by image decoding.
 
 ## Development
 
@@ -655,6 +764,7 @@ Layout of the code:
 | `main.go` | flags, wiring, `-print-theme`/`-screenshot`/`-perf` entry points |
 | `app.go` | Gio window loop, keyboard/mouse handling, async messages, frame timing |
 | `ui.go` | the whole interface: panels, frames, list with hit testing, scrollbar |
+| `icons.go` | icon theme lookup (theme/size/fallback), PNG/JPEG/SVG decoding, scaling and cache |
 | `theme.go` | theme resolution: config > GTK > built-in palette, contrast repairs |
 | `gtk.go` | GTK 3 settings.ini + `gtk-3.0/gtk.css` `@define-color` parser |
 | `fonts.go` | fontconfig lookup, font parsing, `text.Shaper` with Go-font fallback |

@@ -55,6 +55,7 @@ func currentGTKEnv() gtkEnv {
 // gtkSettings is the subset of GTK settings.ini Tablonch cares about.
 type gtkSettings struct {
 	ThemeName     string
+	IconThemeName string
 	FontName      string
 	FontFamily    string
 	FontPointSize float64
@@ -133,8 +134,9 @@ func readGTKSettings(env gtkEnv) (gtkSettings, []string) {
 func parseGTKSettings(data string) gtkSettings {
 	values := parseIni(data)
 	s := gtkSettings{
-		ThemeName: values["gtk-theme-name"],
-		FontName:  values["gtk-font-name"],
+		ThemeName:     values["gtk-theme-name"],
+		IconThemeName: values["gtk-icon-theme-name"],
+		FontName:      values["gtk-font-name"],
 	}
 	if v, ok := values["gtk-application-prefer-dark-theme"]; ok && strings.EqualFold(strings.TrimSpace(v), "true") {
 		s.PreferDark = true

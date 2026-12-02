@@ -37,10 +37,13 @@ type Theme struct {
 	Hint        color.NRGBA
 	Error       color.NRGBA
 
-	Fonts   fontSet
-	Indents indents
-	Frames  frames
-	Hints   hints
+	Fonts     fontSet
+	Indents   indents
+	Frames    frames
+	Title     titleSettings
+	Hints     hints
+	Icons     iconsSettings
+	Scrolling scrolling
 
 	// Width and Height are the initial window size in dp.
 	Width  int
@@ -67,19 +70,46 @@ type indents struct {
 // frames are the resolved frame settings.
 type frames struct {
 	Enabled bool
-	Title   bool
 	Search  bool
 	List    bool
-	Hints   bool
 	Width   int
 	Radius  int
+}
+
+// titleSettings are the resolved header settings.
+type titleSettings struct {
+	// Show toggles the whole header.
+	Show bool
+	// Text is the effective title string (never empty).
+	Text string
+	// Frame draws a frame around the header (subject to frames.Enabled).
+	Frame bool
 }
 
 // hints are the resolved footer/placeholder settings.
 type hints struct {
 	Show        bool
+	Frame       bool
 	Text        string
 	Placeholder string
+}
+
+// iconsSettings are the resolved icon settings.
+type iconsSettings struct {
+	Enabled bool
+	Size    int
+	// Theme is the icon theme used for lookups (never empty).
+	Theme string
+	// Custom maps application names/binary names/commands to icon files.
+	Custom []customIcon
+	// Dirs lists the icon theme roots found in the environment.
+	Dirs []string
+}
+
+// scrolling are the resolved wheel settings.
+type scrolling struct {
+	Natural bool
+	Speed   int
 }
 
 // resolveTheme turns the configuration plus the current environment into a Theme.
@@ -195,10 +225,41 @@ func resolveThemeEnv(cfg themeConfig, env gtkEnv) *Theme {
 		RowVertical:    cfg.Indents.RowVertical,
 	}
 	t.Frames = frames{
-		Enabled: cfg.Frames.Enabled, Title: cfg.Frames.Title, Search: cfg.Frames.Search,
-		List: cfg.Frames.List, Hints: cfg.Frames.Hints, Width: cfg.Frames.Width, Radius: cfg.Frames.Radius,
+		Enabled: cfg.Frames.Enabled, Search: cfg.Frames.Search,
+		List: cfg.Frames.List, Width: cfg.Frames.Width, Radius: cfg.Frames.Radius,
 	}
-	t.Hints = hints{Show: cfg.Hints.Show, Text: cfg.Hints.Text, Placeholder: cfg.Hints.SearchPlaceholder}
+	titleText := cfg.Title.Text
+	if titleText == "" {
+		titleText = appName
+	}
+	// The frames master switch also turns off the per-element title and
+	// hints frames; their own switches only narrow it down further.
+	t.Title = titleSettings{
+		Show:  cfg.Title.Show,
+		Text:  titleText,
+		Frame: cfg.Frames.Enabled && cfg.Title.Frame,
+	}
+	t.Hints = hints{
+		Show:        cfg.Hints.Show,
+		Frame:       cfg.Frames.Enabled && cfg.Hints.Frame,
+		Text:        cfg.Hints.Text,
+		Placeholder: cfg.Hints.SearchPlaceholder,
+	}
+	iconTheme := cfg.Icons.Theme
+	if iconTheme == "" {
+		iconTheme = gtk.Settings.IconThemeName
+	}
+	if iconTheme == "" {
+		iconTheme = "hicolor"
+	}
+	t.Icons = iconsSettings{
+		Enabled: cfg.Icons.Enabled,
+		Size:    cfg.Icons.Size,
+		Theme:   iconTheme,
+		Custom:  cfg.Icons.Custom,
+		Dirs:    iconThemeRoots(env),
+	}
+	t.Scrolling = scrolling{Natural: cfg.Scrolling.Natural, Speed: cfg.Scrolling.Speed}
 	t.Width = cfg.Window.Width
 	t.Height = cfg.Window.Height
 	return t

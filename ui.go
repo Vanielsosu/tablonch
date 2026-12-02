@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -13,6 +14,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/unit"
+	"gioui.org/widget"
 	"gioui.org/widget/material"
 )
 
@@ -33,6 +35,11 @@ type geometry struct {
 	list    image.Rectangle
 	message image.Rectangle
 	hints   image.Rectangle
+
+	// scrollbar is the track of the list scrollbar; scrollThumb is the
+	// draggable thumb inside it. Both are empty when the list does not scroll.
+	scrollbar   image.Rectangle
+	scrollThumb image.Rectangle
 
 	rowH    int
 	rows    int
@@ -164,17 +171,16 @@ func (a *App) layout(gtx layout.Context) geometry {
 	w := content.Dx()
 
 	// --- Title -----------------------------------------------------------------
-	// The brand is always shown: the localized title in messages.Title is
-	// generic ("Application launcher") and the window is called Tablonch.
-	title := appName
-	if title != "" {
+	// The title is the configured string, "Tablonch" by default. It can be
+	// hidden entirely with [theme.title] show = false.
+	if th.Title.Show {
 		h := titleLineH + 2*vpad
 		r := image.Rect(x, y, x+w, y+h)
-		if th.Frames.Title {
+		if th.Title.Frame {
 			drawPanel(gtx, r, radius, bw, th.BorderIdle, th.Panel)
 		}
 		inner := r.Inset(bw)
-		a.drawText(gtx, title, th.Fonts.TitleSize, th.Fg, a.face(true),
+		a.drawText(gtx, th.Title.Text, th.Fonts.TitleSize, th.Fg, a.face(true),
 			image.Rect(inner.Min.X+hpad, inner.Min.Y, inner.Max.X-hpad, inner.Max.Y), text.Start)
 		g.title = r
 		y = r.Max.Y + gap
@@ -224,7 +230,7 @@ func (a *App) layout(gtx layout.Context) geometry {
 	}
 	if hintText != "" {
 		g.hints = hintsRect
-		if th.Frames.Hints {
+		if th.Hints.Frame {
 			drawPanel(gtx, hintsRect, radius, bw, th.BorderIdle, th.Panel)
 		}
 		inner := hintsRect.Inset(bw)
@@ -277,8 +283,8 @@ func (a *App) drawSearch(gtx layout.Context, r image.Rectangle, radius, bw, hpad
 	es.Layout(sub)
 }
 
-// drawList draws the results panel with its rows, favorites, scrollbar and
-// empty state.
+// drawList draws the results panel with its rows, favorites, icons, scrollbar
+// and empty state.
 func (a *App) drawList(gtx layout.Context, r image.Rectangle, radius, bw, hpad, vpad int) {
 	th := a.th
 	if r.Empty() {
@@ -293,18 +299,55 @@ func (a *App) drawList(gtx layout.Context, r image.Rectangle, radius, bw, hpad, 
 	}
 
 	g := &a.geom
+	g.scrollbar = image.Rectangle{}
+	g.scrollThumb = image.Rectangle{}
+
+	// Row metrics: the icon column must fit inside the row height.
 	g.rowH = g.lineH + 2*gtx.Dp(unit.Dp(th.Indents.RowVertical))
+	iconPx := 0
+	if th.Icons.Enabled {
+		iconPx = gtx.Dp(unit.Dp(th.Icons.Size))
+		if need := iconPx + 2*gtx.Dp(unit.Dp(3)); need > g.rowH {
+			g.rowH = need
+		}
+	}
 	if g.rowH < 1 {
 		g.rowH = 1
 	}
-	g.rows = inner.Dy() / g.rowH
-	g.listTop = inner.Min.Y
 
-	// Clicking a row launches it on double click, so show a pointer.
+	// The scrollbar is applied first (inside the frame) and the rows are laid
+	// out to the left of it, so text never runs under the thumb. The gutter is
+	// only reserved when the list actually scrolls.
+	barW := gtx.Dp(unit.Dp(6))
+	if barW < 3 {
+		barW = 3
+	}
+	gutter := gtx.Dp(unit.Dp(3))
+	if gutter < 1 {
+		gutter = 1
+	}
+	rowsArea := inner
+	tentativeRows := rowsArea.Dy() / g.rowH
+	if len(a.m.filtered) > tentativeRows && tentativeRows > 0 {
+		g.scrollbar = image.Rect(inner.Max.X-barW-gutter, inner.Min.Y+gutter, inner.Max.X-gutter, inner.Max.Y-gutter)
+		rowsArea.Max.X -= barW + gutter
+	}
+	g.rows = rowsArea.Dy() / g.rowH
+	g.listTop = rowsArea.Min.Y
+
+	// Register the pointer handler for the whole list frame. Without this
+	// registration Gio never routes clicks, hover or wheel events to the app.
 	func() {
 		defer clip.Rect(inner).Push(gtx.Ops).Pop()
+		event.Op(gtx.Ops, &a.listTag)
 		pointer.CursorPointer.Add(gtx.Ops)
 	}()
+	if !g.scrollbar.Empty() {
+		func() {
+			defer clip.Rect(g.scrollbar.Inset(-gtxPad)).Push(gtx.Ops).Pop()
+			pointer.CursorGrab.Add(gtx.Ops)
+		}()
+	}
 
 	if len(a.m.filtered) == 0 {
 		txt := a.m.msg.NothingFound
@@ -333,8 +376,8 @@ func (a *App) drawList(gtx layout.Context, r image.Rectangle, radius, bw, hpad, 
 			break
 		}
 		e := a.m.filtered[idx]
-		top := inner.Min.Y + i*g.rowH
-		rr := image.Rect(inner.Min.X, top, inner.Max.X, top+g.rowH)
+		top := rowsArea.Min.Y + i*g.rowH
+		rr := image.Rect(rowsArea.Min.X, top, rowsArea.Max.X, top+g.rowH)
 		selected := idx == a.m.cursor
 		padded := rr.Inset(1)
 
@@ -352,12 +395,19 @@ func (a *App) drawList(gtx layout.Context, r image.Rectangle, radius, bw, hpad, 
 		secondCol := th.Hint
 		if selected {
 			nameCol = th.SelectionFg
-			secondCol = mix(th.SelectionFg, th.Selection, 0.25)
+			secondCol = th.SelectionFg
 		}
 
 		left := rr.Min.X + gtx.Dp(unit.Dp(6)) + gtx.Dp(unit.Dp(3))
 		right := rr.Max.X - hpad
 		textArea := image.Rect(left, rr.Min.Y, right, rr.Max.Y)
+
+		// Application icon, if enabled. The entry is drawn left of the name.
+		if th.Icons.Enabled && iconPx > 0 {
+			iconBox := image.Rect(left, rr.Min.Y+(rr.Dy()-iconPx)/2, left+iconPx, rr.Min.Y+(rr.Dy()-iconPx)/2+iconPx)
+			a.drawEntryIcon(gtx, e, iconBox, selected)
+			textArea.Min.X = iconBox.Max.X + gtx.Dp(unit.Dp(8))
+		}
 
 		// Binary/command on the right, dimmed, when there is room for it.
 		cmd := cleanExec(e.Exec)
@@ -375,36 +425,88 @@ func (a *App) drawList(gtx layout.Context, r image.Rectangle, radius, bw, hpad, 
 				dot = 3
 			}
 			cy := rr.Min.Y + rr.Dy()/2
+			col := th.Accent
 			if selected {
-				fillRect(gtx, image.Rect(textArea.Min.X, cy-dot/2, textArea.Min.X+dot, cy-dot/2+dot), th.SelectionFg)
-			} else {
-				fillRect(gtx, image.Rect(textArea.Min.X, cy-dot/2, textArea.Min.X+dot, cy-dot/2+dot), th.Accent)
+				col = th.SelectionFg
 			}
-			textArea.Min.X += dot + gtx.Dp(unit.Dp(6))
+			// Keep the dot in the gap between the icon and the name, or at the
+			// left edge when icons are disabled.
+			dx := textArea.Min.X
+			if th.Icons.Enabled && iconPx > 0 {
+				dx = textArea.Min.X - gtx.Dp(unit.Dp(5))
+			}
+			fillRect(gtx, image.Rect(dx, cy-dot/2, dx+dot, cy-dot/2+dot), col)
+			if !th.Icons.Enabled || iconPx <= 0 {
+				textArea.Min.X += dot + gtx.Dp(unit.Dp(6))
+			}
 		}
 
 		a.drawText(gtx, e.Name, th.Fonts.Size, nameCol, a.face(false), textArea, text.Start)
 	}
 
-	// Scrollbar: a thin track and thumb on the right edge of the panel.
-	if len(a.m.filtered) > g.rows && g.rows > 0 {
-		barW := gtx.Dp(unit.Dp(3))
-		if barW < 2 {
-			barW = 2
-		}
-		track := image.Rect(inner.Max.X-barW-gtx.Dp(unit.Dp(2)), inner.Min.Y, inner.Max.X-gtx.Dp(unit.Dp(2)), inner.Max.Y)
+	// Scrollbar: a rounded pill track on the right side of the panel, with a
+	// thumb that can be dragged. It sits inside the frame with a gap, so it
+	// never overlaps the border.
+	if len(a.m.filtered) > g.rows && g.rows > 0 && !g.scrollbar.Empty() {
+		track := g.scrollbar
+		barW := track.Dx()
 		fillRoundRect(gtx, track, barW/2, mix(th.Panel, th.Fg, 0.10))
 		total := len(a.m.filtered)
-		thumbH := inner.Dy() * g.rows / total
+		thumbH := track.Dy() * g.rows / total
 		if thumbH < barW*2 {
 			thumbH = barW * 2
 		}
 		maxScroll = total - g.rows
 		off := 0
 		if maxScroll > 0 {
-			off = (inner.Dy() - thumbH) * start / maxScroll
+			off = (track.Dy() - thumbH) * start / maxScroll
 		}
 		thumb := image.Rect(track.Min.X, track.Min.Y+off, track.Max.X, track.Min.Y+off+thumbH)
 		fillRoundRect(gtx, thumb, barW/2, th.Accent)
+		g.scrollThumb = thumb
 	}
+}
+
+// drawEntryIcon draws the application icon of one row. When the icon is not
+// loaded yet (or the entry has none) a rounded monogram placeholder is drawn.
+func (a *App) drawEntryIcon(gtx layout.Context, e Entry, box image.Rectangle, selected bool) {
+	th := a.th
+	if box.Empty() {
+		return
+	}
+	name, ok := iconSource(e, th.Icons.Custom)
+	if ok {
+		px := box.Dx()
+		key := iconKey{name: name, px: px}
+		if img, found := a.icons.get(key); found {
+			func() {
+				defer clip.Rect(box).Push(gtx.Ops).Pop()
+				defer op.Offset(box.Min).Push(gtx.Ops).Pop()
+				sub := gtx
+				sub.Constraints = layout.Constraints{Max: box.Size()}
+				widget.Image{
+					Src:      img.op,
+					Fit:      widget.Contain,
+					Position: layout.Center,
+					Scale:    1.0 / gtx.Metric.PxPerDp,
+				}.Layout(sub)
+			}()
+			return
+		}
+	}
+	// Placeholder: a rounded square with the first letter of the entry.
+	bg := mix(th.Panel, th.Fg, 0.10)
+	fg := th.Fg
+	if selected {
+		bg = mix(th.Selection, th.SelectionFg, 0.18)
+		fg = th.SelectionFg
+	}
+	rad := gtx.Dp(unit.Dp(4))
+	fillRoundRect(gtx, box, rad, bg)
+	letter := "?"
+	if rs := []rune(strings.TrimSpace(e.Name)); len(rs) > 0 {
+		letter = strings.ToUpper(string(rs[0]))
+	}
+	size := th.Fonts.Size
+	a.drawText(gtx, letter, size, fg, a.face(true), box, text.Middle)
 }
