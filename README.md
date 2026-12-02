@@ -71,113 +71,92 @@ Gio, the TOML parser and their transitive packages.
 - Configuration file with interface language (English, Russian, French, Spanish,
   German, Italian, Portuguese, Chinese, Japanese, Korean), extra binary
   directories, custom entries and a favorites list.
-- No daemon: the window is ready in ~39 ms cold, and a frame (rebuild + upload)
+- No daemon: the window is ready in ~40 ms cold, and a frame (rebuild + upload)
   takes ~0.1 ms of CPU, so typing is immediate.
 
 ## Requirements
 
-### Build-time
+### Build dependencies
 
-| Dependency | Why it is needed | Install |
-| :-- | :-- | :-- |
-| Go **1.26+** | compiler (`go build`); the SVG icon decoder requires Go 1.26 | `pacman -S go` / `apt install golang-go` / `dnf install golang` / `nix-shell -p go` |
-| A C compiler (cgo) + pkg-config | Gio talks to X11/Wayland/EGL through cgo | `pacman -S gcc pkgconf` / `apt install build-essential pkg-config` / `dnf groupinstall "Development Tools"` |
-| X11 / Wayland / EGL / xkbcommon headers | windowing, input, clipboard, OpenGL ES context | see the per-distro command below |
-| Network access | first build downloads the modules pinned in `go.sum` | only the first build; later builds use the module cache |
+| Dependency | Why it is needed |
+| :-- | :-- |
+| Go **1.26+** | compiler; the SVG icon decoder requires Go 1.26 |
+| C compiler + pkg-config | Gio talks to X11/Wayland/EGL through cgo |
+| X11 **or** Wayland headers, plus EGL/GLES and xkbcommon | windowing, input, clipboard and the GL context |
+
+Only the session type you build for needs its headers; a binary with both
+backends is the normal case. Install the Go toolchain, a C compiler and the
+headers for your session:
 
 ```sh
-# Arch
+# X11 — Arch
 sudo pacman -S go gcc pkgconf libx11 libx11-xcb libxcursor libxrandr \
-    libxinerama libxi libxext libxkbcommon libxkbcommon-x11 \
-    wayland wayland-protocols mesa egl-wayland
+    libxinerama libxi libxext libxkbcommon libxkbcommon-x11 mesa
 
-# Debian / Ubuntu
-sudo apt install golang gcc pkg-config libx11-dev libx11-xcb-dev \
-    libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxext-dev \
-    libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev wayland-protocols \
-    libegl-dev libgles2 libgl1-mesa-dev
+# X11 — Debian / Ubuntu
+sudo apt install golang gcc pkg-config libx11-dev libx11-xcb-dev libxcursor-dev \
+    libxrandr-dev libxinerama-dev libxi-dev libxext-dev libxkbcommon-dev \
+    libxkbcommon-x11-dev libegl-dev libgles2 libgl1-mesa-dev
 
-# Fedora
-sudo dnf install golang gcc pkgconf-pkg-config libX11-devel libX11-xcb \
-    libXcursor-devel libXrandr-devel libXinerama-devel libXi-devel \
-    libXext-devel libxkbcommon-devel libxkbcommon-x11-devel \
-    wayland-devel mesa-libEGL-devel mesa-libGLES-devel
+# Wayland — Arch
+sudo pacman -S go gcc pkgconf wayland wayland-protocols libxkbcommon mesa
+
+# Wayland — Debian / Ubuntu
+sudo apt install golang gcc pkg-config libwayland-dev wayland-protocols \
+    libxkbcommon-dev libegl-dev libgles2 libgl1-mesa-dev
 ```
 
-Gio links only what it finds: an X11-only or Wayland-only system works too, but
-the matching headers must be installed. This environment is X11 with Mesa's
-software renderer, which is enough — the interface is 2D, so no GPU features are
-required.
+Fedora uses `dnf install` with the matching `-devel` packages. The renderer is
+2D only, so no specific GPU is required.
 
-### Runtime
+### Runtime dependencies
 
-| Dependency | Needed for | Install (examples) |
+| Session | Required | Optional |
 | :-- | :-- | :-- |
-| An X11 or Wayland session | the launcher window | comes with your desktop |
-| A GTK 3 theme *(optional)* | default colors from the desktop | usually already installed; Breeze, Adwaita, … |
-| A desktop icon theme *(optional)* | application icons | `hicolor`, Adwaita, breeze; icon themes are usually already installed |
-| fontconfig + a font with the glyphs of your language | readable text | the font tooling and the fonts below |
-| `man` from `man-db` *(optional)* | <kbd>Tab</kbd> completion of command flags | `pacman -S man-db` / `apt install man-db` / `dnf install man-db` |
-| `mmsg`, `swaymsg`, `niri`, `hyprctl`, `xkblayout-state` or `xkb-switch` *(optional)* | keyboard-layout switching | comes with your compositor; on X11 `pacman -S xkb-switch` / `apt install xkb-switch` |
-| `flatpak` *(optional)* | launching Flatpak applications | `pacman -S flatpak` / `apt install flatpak` |
+| **X11** | X11 libraries (shipped with every X11 desktop), EGL/GLES | `xkb-switch` or `xkblayout-state` for keyboard-layout switching |
+| **Wayland** | a compositor (Sway, Hyprland, niri, MangoWM, …), EGL/GLES | `swaymsg`, `hyprctl`, `niri` or `mmsg` for keyboard-layout switching |
+| both | fontconfig and a font with the glyphs of your language | GTK 3 theme (default colors), icon theme (application icons), `man-db` (flag completion), `flatpak` (Flatpak entries) |
 
-None of the optional tools is required: features are detected at runtime and
-simply stay disabled when a tool is missing. `.desktop`, AppImage, Snap and Nix
-entries are read from the file system and do not need their CLIs.
+The optional entries are detected at runtime: a missing tool only disables its
+feature, it never prevents the launcher from starting. `.desktop`, AppImage,
+Snap and Nix entries are read from the file system and need no CLI.
 
 ### Fonts
 
-Text is rendered with the font family selected in `[theme.fonts]`. When the
-family is not set, the GTK font (`~/.config/gtk-3.0/settings.ini`, falling back
-to `Noto Sans`, `Adwaita Sans`, `sans-serif` and finally the embedded Go font),
-is used. The embedded Go font always stays in the face list, so Latin, Cyrillic,
-Greek and the arrows used by the interface are available even with a minimal
-system font set.
-
-| `language` | What the selected family must cover |
-| :-- | :-- |
-| `en`, `fr`, `es`, `de`, `it`, `pt` | Latin and its accents — almost every sans font |
-| `ru` | Cyrillic — covered by the embedded fallback face as well |
-| `zh`, `ja`, `ko` | CJK — **no** embedded fallback: set `family`/`search_family` to a font with CJK coverage (Noto Sans CJK, Source Han Sans, Sarasa Gothic, …) |
+Tablonch uses the `[theme.fonts]` family, else the GTK font, else `sans-serif`;
+the embedded Go font is always the last fallback and covers Latin, Cyrillic,
+Greek and the interface arrows. For `zh`, `ja` and `ko` set `family` and
+`search_family` to a font with CJK coverage (for example `Noto Sans CJK`) — the
+embedded fallback has no CJK glyphs.
 
 ```sh
-# Arch
-sudo pacman -S noto-fonts noto-fonts-cjk
-# Debian / Ubuntu
-sudo apt install fonts-dejavu-core fonts-noto-cjk
-# Fedora
-sudo dnf install dejavu-sans-fonts google-noto-sans-cjk-fonts
-
-fc-list :lang=ru family | head   # Cyrillic
-fc-list :lang=zh family | head   # Chinese (also :lang=ja, :lang=ko)
-fc-match "Noto Sans"             # what Gio will load for the family
+sudo pacman -S noto-fonts noto-fonts-cjk   # Arch
+sudo apt install fonts-dejavu-core fonts-noto-cjk   # Debian / Ubuntu
+fc-match "Noto Sans"   # check what Gio will load for a family
 ```
 
 ## Installation
 
-### One-off build (no installation)
+Prebuilt Linux binaries are attached to the
+[releases](https://github.com/Vanielsosu/tablonch/releases):
 
 ```sh
-git clone https://github.com/Vanielsosu/tablonch   # the fork's future home
+tar -xzf tablonch_1.0.0_linux_amd64.tar.gz
+install -Dm755 tablonch ~/.local/bin/tablonch
+```
+
+Or build from source (needs the build dependencies above):
+
+```sh
+git clone https://github.com/Vanielsosu/tablonch
 cd tablonch
 go build -trimpath -ldflags="-s -w" -o tablonch .
-./tablonch
+install -Dm755 tablonch ~/.local/bin/tablonch   # or /usr/local/bin with sudo
 ```
 
-(While the fork is not published yet, run the same commands in a local checkout.)
-
-### Install into `$PATH`
-
-```sh
-go build -trimpath -ldflags="-s -w" -o tablonch .
-install -Dm755 tablonch ~/.local/bin/tablonch   # per user
-# or, system-wide:
-sudo install -Dm755 tablonch /usr/local/bin/tablonch
-```
-
-The stripped binary is ~10.7 MB (the old TUI binary was ~6.6 MB); the extra size
-is Gio's renderer, the embedded fallback font, the X11/Wayland/EGL glue and the
-SVG icon decoder.
+The stripped binary is 10.7 MB (the old TUI was 6.6 MB); the difference is
+Gio's renderer, the embedded fallback font, the X11/Wayland/EGL glue and the SVG
+icon decoder.
 
 ## Usage
 
@@ -479,7 +458,7 @@ speed = 3
 colors came from:
 
 ```text
-Tablonch 0.2.0 theme
+Tablonch 1.0.0 theme
   source:      GTK theme Breeze-Dark (/usr/share/themes/Breeze-Dark/gtk-3.0/gtk.css)
   dark:        true
   colors:
@@ -688,64 +667,35 @@ check the syntax for your version.
 
 ## Performance
 
-Measured on an AMD Ryzen 9 5950X (32 threads) under X11 with Mesa's software
-renderer (llvmpipe — the window is drawn on the CPU here; a real GPU only helps
-the final upload). The GUI and the old TUI were benchmarked back to back in the
-same session. Reproduce with:
+Measured on an AMD Ryzen 9 5950X under X11 with Mesa's software renderer
+(llvmpipe — a GPU only accelerates the final upload); the GUI and the old TUI
+engine were benchmarked back to back. The search engine is unchanged, so scan
+and ranking numbers are within noise; the interesting difference is the cost of
+one keystroke:
+
+| What | Result |
+| :-- | --: |
+| Startup → first frame (cold) | 41.9 ms |
+| Frame build (whole interface, live) | 0.12 ms avg, p95 0.17 ms |
+| Keystroke → updated UI | **65 µs, 20 kB, 3 allocs** (TUI: 94 µs, 85 kB, 21 allocs) |
+| Refilter one query | 5–9 µs |
+| Icon lookup (theme scan, background) | 145 µs, cached |
+| Binary size (stripped) | 10.7 MB (TUI: 6.6 MB) |
+
+The GUI rebuilds a frame about 1.45× cheaper and with 4.2× less memory per
+keystroke than bubbletea + lipgloss, which formatted the whole view as an ANSI
+string. Cold start is slower than the 2.3 ms TUI because Gio loads fonts, builds
+its shaper and creates an EGL context before the first frame; afterwards a
+keystroke costs tens of microseconds. Frames are produced only when something
+changes, so the process idles between inputs.
+
+Reproduce:
 
 ```sh
-go test -run XXX -bench . -benchmem -benchtime 1s   # micro-benchmarks
-./tablonch -perf -perf-frames 240 -perf-out report.json   # live frame report
-./tablonch -timing                                        # startup stages (stderr)
-./tablonch -screenshot shot.png                           # off-screen render
+go test -run XXX -bench . -benchmem -benchtime 1s          # micro-benchmarks
+./tablonch -perf -perf-frames 240 -perf-out report.json    # live frame report
+./tablonch -timing                                         # startup stages
 ```
-
-### Search and launch (shared with the old TUI engine)
-
-| Benchmark | Tablonch (GUI) | golauncher (TUI) |
-| :-- | --: | --: |
-| Scan `.desktop` files | 880 µs, 1.01 MB, 9.3k allocs | 882 µs, 1.03 MB, 9.3k allocs |
-| Scan `$PATH` binaries | 1.49 ms, 464 kB, 6.3k allocs | 1.59 ms, 464 kB, 6.3k allocs |
-| Build the initial model (full scan) | 1.01 ms, 1.03 MB, 9.9k allocs | 1.08 ms, 1.06 MB, 9.9k allocs |
-| Refilter one query | 2.7 µs, 5.6 kB, 3 allocs | 2.5 µs, 4.8 kB, 3 allocs |
-| Keystroke → updated UI (median of 5 runs) | **65 µs, 20 kB, 3 allocs** | 94 µs, 85 kB, 21 allocs |
-| Launch a process | 173 µs | 183 µs |
-| Tab completion (binary/flags) | 17.6 µs | — |
-| Icon file resolution (theme lookup) | 145 µs, done in the background | — |
-
-The engine is unchanged and benchmarks within noise (the scan times move by a
-few percent between runs). The new GUI rebuilds a complete frame in **about
-1.45× less CPU and 4.2× less memory per keystroke** than bubbletea+lipgloss,
-which had to format the whole view as an ANSI string. Icon lookup is the only
-new filesystem work; it runs off the UI goroutine, is cached per name and size,
-and never shows up in the frame budget.
-
-### GUI-specific costs
-
-| Measurement | Result |
-| :-- | --: |
-| Startup → first frame (cold) | **38.8 ms** |
-| — config load | 4.7 ms |
-| — theme resolution, GTK color parse, fontconfig, Gio shaper | 28.4 ms |
-| — `.desktop`/`$PATH` scan | 1.9 ms |
-| — process spawn, window creation, EGL context, first upload | ~4 ms (remainder) |
-| Frame build (layout of the whole interface, live) | 0.095 ms avg, p50 0.038 ms, p95 0.104 ms |
-| Frame build, isolated benchmark | 45 µs |
-| Frame build after scrolling | 19.6 µs |
-| Live refilter on every simulated keystroke | 4.8 µs average |
-| Headless frame render (software rasterizer) | 5.56 ms |
-| TUI first paint for comparison (pty) | 2.3 ms |
-| Binary size | 10.7 MB (stripped) vs 6.6 MB TUI |
-
-The cold-start gap against the TUI is the price of a real window: Gio must parse
-the fonts, initialize its shaper and create an EGL context before the first
-frame. After that, a keystroke costs tens of microseconds — far below a display
-refresh — and the CPU stays idle while the window is open (there is no polling
-loop; frames are only produced when something changes).
-
-Theme resolution is a pure function and includes the GTK CSS parse: ~15 ms with
-cold caches, ~1 ms for the GTK part when warm; application icons are decoded
-lazily, so the first frames are not delayed by image decoding.
 
 ## Development
 

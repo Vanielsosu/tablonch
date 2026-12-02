@@ -12,3 +12,8 @@
 
 # Tablonch build output
 /tablonch
+
+# Release artifacts
+/dist/
+/build/
+/SHA256SUMS

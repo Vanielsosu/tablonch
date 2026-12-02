@@ -398,8 +398,12 @@ func (a *App) drawList(gtx layout.Context, r image.Rectangle, radius, bw, hpad, 
 			secondCol = th.SelectionFg
 		}
 
-		left := rr.Min.X + gtx.Dp(unit.Dp(6)) + gtx.Dp(unit.Dp(3))
-		right := rr.Max.X - hpad
+		rowPad := gtx.Dp(unit.Dp(th.Indents.Row))
+		if rowPad < 0 {
+			rowPad = 0
+		}
+		left := rr.Min.X + gtx.Dp(unit.Dp(3)) + rowPad
+		right := rr.Max.X - rowPad
 		textArea := image.Rect(left, rr.Min.Y, right, rr.Max.Y)
 
 		// Application icon, if enabled. The entry is drawn left of the name.

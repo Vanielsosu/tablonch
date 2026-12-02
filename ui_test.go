@@ -16,7 +16,7 @@ import (
 )
 
 func rgbaOf(c color.NRGBA) color.RGBA {
-	return color.RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
+	return color.RGBA(c)
 }
 
 // testModel is a small deterministic model: the layout tests must not depend on

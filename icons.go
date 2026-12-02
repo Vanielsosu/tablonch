@@ -431,16 +431,3 @@ func newIconImage(img image.Image, px int) (*iconImage, error) {
 	bounds := dst.Bounds()
 	return &iconImage{op: paint.NewImageOp(dst), w: bounds.Dx(), h: bounds.Dy()}, nil
 }
-
-// loadIconIntoCache loads an icon in the background and reports completion via
-// the returned channel. The cache records failures so that missing icons are
-// not retried on every frame.
-func loadIconIntoCache(c *iconCache, k iconKey, path string, px int) <-chan struct{} {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		img, err := loadIconFile(path, px)
-		c.finish(k, img, err)
-	}()
-	return done
-}

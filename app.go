@@ -486,7 +486,7 @@ func (a *App) pressAt(pos image.Point) bool {
 	if !pos.In(g.list) {
 		return false
 	}
-	if g.scrollbar.Empty() == false && pos.In(g.scrollbar.Inset(-gtxPad)) {
+	if !g.scrollbar.Empty() && pos.In(g.scrollbar.Inset(-gtxPad)) {
 		a.sbDrag = true
 		a.sbGrab = pos.Y - g.scrollThumb.Min.Y
 		if a.sbGrab < 0 || a.sbGrab > g.scrollThumb.Dy() {

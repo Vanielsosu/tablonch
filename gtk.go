@@ -546,8 +546,6 @@ func luminance(c color.NRGBA) float64 {
 	return 0.2126*toLin(c.R) + 0.7152*toLin(c.G) + 0.0722*toLin(c.B)
 }
 
-func isDarkColor(c color.NRGBA) bool { return luminance(c) < 0.45 }
-
 // mix blends a and b: t=0 returns a, t=1 returns b.
 func mix(a, b color.NRGBA, t float64) color.NRGBA {
 	t = clamp01(t)
