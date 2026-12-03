@@ -1,5 +1,7 @@
 # Tablonch
 
+Created by Deepseek API.
+
 A native GUI application launcher for X11 and Wayland, written in Go with
 [Gio](https://gioui.org). Type to search, press <kbd>Enter</kbd> to run. The
 launcher reads `.desktop` files, Flatpak, Snap and Nix application directories
