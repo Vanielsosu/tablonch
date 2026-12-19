@@ -109,7 +109,8 @@ type iconsSettings struct {
 // scrolling are the resolved wheel settings.
 type scrolling struct {
 	Natural bool
-	Speed   int
+	Speed   float64
+	Smooth  bool
 }
 
 // resolveTheme turns the configuration plus the current environment into a Theme.
@@ -262,7 +263,7 @@ func resolveThemeEnv(cfg themeConfig, env gtkEnv) *Theme {
 		Custom:  cfg.Icons.Custom,
 		Dirs:    iconThemeRoots(env),
 	}
-	t.Scrolling = scrolling{Natural: cfg.Scrolling.Natural, Speed: cfg.Scrolling.Speed}
+	t.Scrolling = scrolling{Natural: cfg.Scrolling.Natural, Speed: cfg.Scrolling.Speed, Smooth: cfg.Scrolling.Smooth}
 	t.Width = cfg.Window.Width
 	t.Height = cfg.Window.Height
 	return t

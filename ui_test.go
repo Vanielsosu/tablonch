@@ -167,8 +167,18 @@ func TestRowAtHitTesting(t *testing.T) {
 	if got := a.rowAt(pos); got != 3 {
 		t.Errorf("rowAt with scroll=3 = %d, want 3", got)
 	}
+	// Fractional scroll: a partially scrolled row still hit-tests correctly.
+	a.scroll = 3.5
+	pos = image.Pt(g.list.Min.X+5, g.listTop+1)
+	if got := a.rowAt(pos); got != 3 {
+		t.Errorf("rowAt with scroll=3.5 = %d, want 3", got)
+	}
+	pos = image.Pt(g.list.Min.X+5, g.listTop+g.rowH+1)
+	if got := a.rowAt(pos); got != 4 {
+		t.Errorf("rowAt with scroll=3.5 one row down = %d, want 4", got)
+	}
 	// Last entry guard: a row index beyond the entries returns -1.
-	a.scroll = len(a.m.filtered)
+	a.scroll = float64(len(a.m.filtered))
 	if got := a.rowAt(pos); got != -1 {
 		t.Errorf("rowAt beyond entries = %d, want -1", got)
 	}
@@ -180,55 +190,153 @@ func TestWheelScrolling(t *testing.T) {
 	th := resolveThemeEnv(cfg, testGTKEnv(t, testGTKSettings, testGTKCSS))
 	a, gtx := newTestUI(t, th, testModel(), image.Pt(900, 420))
 	a.geom = a.layout(gtx)
+	now := time.Now()
 
-	// One wheel notch (X11 sends 10 per notch) moves Speed rows down.
-	a.scrollBy(wheelNotch)
+	// One wheel notch (X11 sends 10 per notch) moves Speed rows down, with
+	// the movement animated towards the target.
+	a.scrollBy(wheelNotch, now)
+	if a.scrollTarget != 2 || a.scroll != 0 {
+		t.Fatalf("after one notch scroll=%v target=%v, want 0 -> 2 (animated)", a.scroll, a.scrollTarget)
+	}
+	if !a.scrollAnim.active {
+		t.Fatal("smooth wheel scrolling should start an animation")
+	}
+	a.advanceScroll(now.Add(time.Second))
 	if a.scroll != 2 {
-		t.Fatalf("scroll after one notch = %d, want 2", a.scroll)
+		t.Fatalf("scroll after animation = %v, want 2", a.scroll)
 	}
 	// Half a notch is accumulated, not dropped.
-	a.scrollBy(-wheelNotch / 2)
+	a.scrollBy(-wheelNotch/2, now.Add(2*time.Second))
+	a.advanceScroll(now.Add(3 * time.Second))
 	if a.scroll != 1 {
-		t.Fatalf("scroll after half a notch up = %d, want 1", a.scroll)
+		t.Fatalf("scroll after half a notch up = %v, want 1", a.scroll)
 	}
 	// Scrolling down clamps at the last page.
 	for i := 0; i < 100; i++ {
-		a.scrollBy(wheelNotch)
+		a.scrollBy(wheelNotch, now)
 	}
+	a.advanceScroll(now.Add(10 * time.Second))
 	maxScroll := len(a.m.filtered) - a.geom.rows
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
-	if a.scroll != maxScroll {
-		t.Fatalf("scroll = %d, want clamped to %d", a.scroll, maxScroll)
+	if a.scroll != float64(maxScroll) {
+		t.Fatalf("scroll = %v, want clamped to %d", a.scroll, maxScroll)
+	}
+	a.scrollBy(-wheelNotch, now)
+	a.advanceScroll(now.Add(2 * time.Second))
+	if a.scroll != float64(maxScroll-2) {
+		t.Fatalf("scroll after one notch up = %v, want %d", a.scroll, maxScroll-2)
 	}
 	for i := 0; i < 100; i++ {
-		a.scrollBy(-wheelNotch)
+		a.scrollBy(-wheelNotch, now)
 	}
+	a.advanceScroll(now.Add(10 * time.Second))
 	if a.scroll != 0 {
-		t.Fatalf("scroll = %d, want 0 at the top", a.scroll)
+		t.Fatalf("scroll = %v, want 0 at the top", a.scroll)
 	}
 	if !a.manualScroll {
 		t.Error("mouse scrolling should mark the list as manually scrolled")
 	}
 }
 
+func TestFractionalWheelScrollSpeed(t *testing.T) {
+	cfg := defaultThemeConfig()
+	cfg.Scrolling.Speed = 0.5
+	th := resolveThemeEnv(cfg, testGTKEnv(t, testGTKSettings, testGTKCSS))
+	a, gtx := newTestUI(t, th, testModel(), image.Pt(900, 420))
+	a.geom = a.layout(gtx)
+	now := time.Now()
+
+	// Half a row per notch keeps sub-row positions instead of snapping.
+	a.scrollBy(wheelNotch, now)
+	a.advanceScroll(now.Add(time.Second))
+	if a.scroll != 0.5 {
+		t.Fatalf("scroll after half-row notch = %v, want 0.5", a.scroll)
+	}
+	// The partially scrolled row is drawn and hit-tested as the top row.
+	if g := a.geom; a.rowAt(image.Pt(g.list.Min.X+5, g.listTop+1)) != 0 {
+		t.Error("partially visible first row should hit-test as row 0")
+	}
+	a.scrollBy(wheelNotch, now.Add(2*time.Second))
+	a.advanceScroll(now.Add(3 * time.Second))
+	if a.scroll != 1 {
+		t.Fatalf("scroll after two half-row notches = %v, want 1", a.scroll)
+	}
+}
+
 func TestNaturalScrolling(t *testing.T) {
 	cfg := defaultThemeConfig()
 	cfg.Scrolling.Natural = true
+	cfg.Scrolling.Smooth = false
 	th := resolveThemeEnv(cfg, testGTKEnv(t, testGTKSettings, testGTKCSS))
 	a, gtx := newTestUI(t, th, testModel(), image.Pt(900, 420))
 	a.geom = a.layout(gtx)
 	a.scroll = 4
+	a.scrollTarget = 4
 
 	// Natural scrolling: a wheel-down notch scrolls the content up.
-	a.scrollBy(wheelNotch)
+	a.scrollBy(wheelNotch, time.Now())
 	if a.scroll != 3 {
-		t.Fatalf("natural scroll after wheel down = %d, want 3", a.scroll)
+		t.Fatalf("natural scroll after wheel down = %v, want 3", a.scroll)
 	}
-	a.scrollBy(-wheelNotch)
+	a.scrollBy(-wheelNotch, time.Now())
 	if a.scroll != 4 {
-		t.Fatalf("natural scroll after wheel up = %d, want 4", a.scroll)
+		t.Fatalf("natural scroll after wheel up = %v, want 4", a.scroll)
+	}
+}
+
+func TestArrowNavigationKeepsSelectionScreenPosition(t *testing.T) {
+	a, gtx := newTestUI(t, nil, testModel(), image.Pt(900, 420))
+	a.geom = a.layout(gtx)
+	now := time.Now()
+
+	// Cursor on screen row 2 (cursor 3, scroll 1).
+	a.scroll = 1
+	a.scrollTarget = 1
+	a.m.cursor = 3
+	old := a.m.cursor
+	a.m.MoveDown()
+	a.manualScroll = false
+	a.followCursor(old, now)
+	if a.scrollTarget != 2 {
+		t.Fatalf("target after moving selection down = %v, want 2 (same screen row)", a.scrollTarget)
+	}
+	a.advanceScroll(now.Add(time.Second))
+	if got := a.m.cursor - int(a.scroll); got != 2 {
+		t.Errorf("selection screen row = %d, want 2", got)
+	}
+
+	// Pressing down at the top scrolls the list immediately, keeping the
+	// selection at the same screen row instead of moving it to the edge.
+	a.scroll = 0
+	a.scrollTarget = 0
+	a.m.cursor = 0
+	old = a.m.cursor
+	a.m.MoveDown()
+	a.manualScroll = false
+	a.followCursor(old, now)
+	a.advanceScroll(now.Add(time.Second))
+	if a.scroll != 1 || a.m.cursor != 1 {
+		t.Fatalf("scroll=%v cursor=%d, want 1/1 after moving down from the top", a.scroll, a.m.cursor)
+	}
+
+	// At the end of the list the scroll clamps and the selection moves
+	// within the viewport.
+	a.m.cursor = len(a.m.filtered) - 1
+	a.scroll = float64(len(a.m.filtered) - a.geom.rows)
+	a.scrollTarget = a.scroll
+	if a.m.cursor > 0 {
+		old = a.m.cursor - 1
+		a.m.cursor = old
+		a.m.MoveDown()
+		a.manualScroll = false
+		a.followCursor(old, now)
+		a.advanceScroll(now.Add(time.Second))
+		want := float64(len(a.m.filtered) - a.geom.rows)
+		if a.scroll != want {
+			t.Errorf("scroll at the end = %v, want clamped to %v", a.scroll, want)
+		}
 	}
 }
 
@@ -277,7 +385,7 @@ func TestScrollbarDrag(t *testing.T) {
 	// Dragging to the very top scrolls back to the first entry.
 	a.dragScrollbar(image.Pt(g.scrollbar.Min.X, g.scrollbar.Min.Y))
 	if a.scroll != 0 {
-		t.Fatalf("scroll after dragging to the top = %d, want 0", a.scroll)
+		t.Fatalf("scroll after dragging to the top = %v, want 0", a.scroll)
 	}
 	a.handlePointerRelease()
 	if a.sbDrag {
@@ -393,16 +501,17 @@ func TestEnsureVisibleKeepsCursorInView(t *testing.T) {
 
 	a.m.cursor = len(a.m.filtered) - 1
 	a.scroll = 0
+	a.scrollTarget = 0
 	a.ensureVisible()
-	if a.m.cursor < a.scroll || a.m.cursor >= a.scroll+rows {
-		t.Errorf("cursor %d not visible in scroll range [%d,%d)", a.m.cursor, a.scroll, a.scroll+rows)
+	if float64(a.m.cursor) < a.scroll || float64(a.m.cursor) >= a.scroll+float64(rows) {
+		t.Errorf("cursor %d not visible in scroll range [%v,%v)", a.m.cursor, a.scroll, a.scroll+float64(rows))
 	}
 
 	a.m.cursor = 0
 	a.scroll = 5
 	a.ensureVisible()
 	if a.scroll != 0 {
-		t.Errorf("scroll = %d, want 0 after moving the cursor to the top", a.scroll)
+		t.Errorf("scroll = %v, want 0 after moving the cursor to the top", a.scroll)
 	}
 }
 
@@ -410,10 +519,14 @@ func TestNavigationFromKeyboardIsVisible(t *testing.T) {
 	a, gtx := newTestUI(t, nil, testModel(), image.Pt(900, 340))
 	a.geom = a.layout(gtx)
 	for i := 0; i < len(a.m.filtered)-1; i++ {
+		old := a.m.cursor
 		a.m.MoveDown()
+		a.manualScroll = false
+		a.followCursor(old, gtx.Now)
+		a.advanceScroll(gtx.Now.Add(time.Second))
 		a.ensureVisible()
-		if a.m.cursor < a.scroll || a.m.cursor >= a.scroll+a.geom.rows {
-			t.Fatalf("cursor %d outside visible rows [%d,%d)", a.m.cursor, a.scroll, a.scroll+a.geom.rows)
+		if float64(a.m.cursor) < a.scroll || float64(a.m.cursor) >= a.scroll+float64(a.geom.rows) {
+			t.Fatalf("cursor %d outside visible rows [%v,%v)", a.m.cursor, a.scroll, a.scroll+float64(a.geom.rows))
 		}
 	}
 }

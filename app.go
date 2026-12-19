@@ -36,6 +36,19 @@ const (
 	minWindowHeight = 240
 )
 
+// scrollAnimState describes an in-flight smooth scroll. The displayed position
+// is interpolated from the starting offset (from) to App.scrollTarget with an
+// ease-out curve.
+type scrollAnimState struct {
+	active bool
+	from   float64
+	start  time.Time
+	dur    time.Duration
+}
+
+// scrollFrame is how often an in-flight scroll animation asks for a redraw.
+const scrollFrame = 16 * time.Millisecond
+
 // App is the running GUI.
 type App struct {
 	win *app.Window
@@ -49,11 +62,16 @@ type App struct {
 	editor  widget.Editor
 	focused bool
 
-	geom     geometry
-	listTag  struct{}
-	scroll   int
-	scrollPx float32
-	hover    int
+	geom    geometry
+	listTag struct{}
+	scroll  float64
+	hover   int
+
+	// Scrolling is animated: scroll is the currently displayed top row
+	// (fractional, so partially scrolled rows are visible) and scrollTarget
+	// is where the animation is heading.
+	scrollTarget float64
+	scrollAnim   scrollAnimState
 
 	// icons caches decoded application icons; loading happens in the
 	// background so that the first frame never waits for disk or SVG.
@@ -185,6 +203,8 @@ func (a *App) run() error {
 func (a *App) frame(gtx layout.Context) {
 	start := time.Now()
 	a.perf.window = [2]int{gtx.Constraints.Max.X, gtx.Constraints.Max.Y}
+	now := gtx.Now
+	a.advanceScroll(now)
 	a.fetchMessages()
 	a.perf.simulateInput(&a.m)
 	a.handlePointer(gtx)
@@ -218,6 +238,9 @@ func (a *App) frame(gtx layout.Context) {
 	if a.scroll != prevScroll {
 		a.win.Invalidate()
 	}
+	if a.scrollAnim.active {
+		gtx.Execute(op.InvalidateCmd{At: now.Add(scrollFrame)})
+	}
 	a.requestIcons(gtx)
 	a.perf.recordBuild(time.Since(start))
 }
@@ -234,7 +257,12 @@ func (a *App) preloadIcons(gtx layout.Context) {
 	if px < 1 {
 		return
 	}
-	start, end := a.scroll, a.scroll+a.geom.rows+2
+	first := int(math.Floor(a.scroll))
+	start := first - 1
+	if start < 0 {
+		start = 0
+	}
+	end := first + a.geom.rows + 3
 	if end > len(a.m.filtered) {
 		end = len(a.m.filtered)
 	}
@@ -275,7 +303,12 @@ func (a *App) requestIcons(gtx layout.Context) {
 	if px < 1 {
 		return
 	}
-	start, end := a.scroll, a.scroll+a.geom.rows+2
+	first := int(math.Floor(a.scroll))
+	start := first - 1
+	if start < 0 {
+		start = 0
+	}
+	end := first + a.geom.rows + 3
 	if end > len(a.m.filtered) {
 		end = len(a.m.filtered)
 	}
@@ -332,6 +365,7 @@ func (a *App) handleKeys(gtx layout.Context) {
 			continue
 		}
 		a.focused = true
+		oldCursor := a.m.cursor
 		t0 := time.Now()
 		switch ke.Name {
 		case key.NameEscape:
@@ -360,7 +394,10 @@ func (a *App) handleKeys(gtx layout.Context) {
 		switch ke.Name {
 		case key.NameUpArrow, key.NameDownArrow, key.NamePageUp, key.NamePageDown,
 			key.NameHome, key.NameEnd:
+			// Arrow navigation keeps the selection at the same screen row and
+			// scrolls the list under it, with smooth animation.
 			a.manualScroll = false
+			a.followCursor(oldCursor, gtx.Now)
 		}
 		a.perf.recordKeystroke(time.Since(t0))
 	}
@@ -471,7 +508,7 @@ func (a *App) handlePointer(gtx layout.Context) {
 			a.hover = -1
 			a.sbDrag = false
 		case pointer.Scroll:
-			a.scrollBy(pe.Scroll.Y)
+			a.scrollBy(pe.Scroll.Y, gtx.Now)
 		}
 	}
 }
@@ -531,7 +568,10 @@ func (a *App) dragScrollbar(pos image.Point) {
 	if rel > span {
 		rel = span
 	}
-	a.scroll = int(math.Round(float64(rel) * float64(maxScroll) / float64(span)))
+	target := float64(rel) * float64(maxScroll) / float64(span)
+	a.scrollAnim.active = false
+	a.scroll = target
+	a.scrollTarget = target
 	a.manualScroll = true
 	a.clampScroll()
 }
@@ -547,14 +587,15 @@ func (a *App) rowAt(pos image.Point) int {
 	if g.rowH <= 0 || g.rows <= 0 {
 		return -1
 	}
-	if pos.Y < g.list.Min.Y || pos.Y >= g.list.Max.Y {
+	top := g.listTop
+	bottom := g.rowsBottom
+	if bottom <= top {
+		bottom = top + g.rows*g.rowH
+	}
+	if pos.Y < top || pos.Y >= bottom {
 		return -1
 	}
-	row := (pos.Y - g.listTop) / g.rowH
-	if row < 0 || row >= g.rows {
-		return -1
-	}
-	idx := a.scroll + row
+	idx := int(math.Floor(float64(pos.Y-top)/float64(g.rowH) + a.scroll))
 	if idx < 0 || idx >= len(a.m.filtered) {
 		return -1
 	}
@@ -576,57 +617,161 @@ func (a *App) scrollDirection(dy float32) float32 {
 const wheelNotch = 10
 
 // scrollBy scrolls the list by a wheel delta (positive = down). One notch
-// moves [theme.scrolling] rows and natural scrolling inverts the direction.
-func (a *App) scrollBy(dy float32) {
+// moves [theme.scrolling] rows (fractional speeds are allowed) and natural
+// scrolling inverts the direction. The movement is animated.
+func (a *App) scrollBy(dy float32, now time.Time) {
 	if a.geom.rows <= 0 {
 		return
 	}
-	speed := float32(a.th.Scrolling.Speed)
-	if speed < 1 {
+	speed := a.th.Scrolling.Speed
+	if speed <= 0 {
 		speed = 1
 	}
-	a.scrollPx += a.scrollDirection(dy) / wheelNotch * speed
-	shift := int(a.scrollPx)
-	if shift == 0 {
+	delta := float64(a.scrollDirection(dy)/wheelNotch) * speed
+	if delta == 0 {
 		return
 	}
-	a.scrollPx -= float32(shift)
-	a.scroll += shift
 	a.manualScroll = true
-	a.clampScroll()
+	a.scrollTo(a.scrollTarget+delta, now)
 }
 
-// clampScroll keeps the scroll offset inside the list.
-func (a *App) clampScroll() {
-	maxScroll := len(a.m.filtered) - a.geom.rows
-	if maxScroll < 0 {
-		maxScroll = 0
+// maxScroll is the largest valid top-row offset.
+func (a *App) maxScroll() float64 {
+	max := len(a.m.filtered) - a.geom.rows
+	if max < 0 {
+		max = 0
 	}
-	if a.scroll > maxScroll {
-		a.scroll = maxScroll
+	return float64(max)
+}
+
+// clampScroll keeps the scroll position and target inside the list.
+func (a *App) clampScroll() {
+	max := a.maxScroll()
+	if a.scrollTarget > max {
+		a.scrollTarget = max
+	}
+	if a.scrollTarget < 0 {
+		a.scrollTarget = 0
+	}
+	if a.scroll > max {
+		a.scroll = max
 	}
 	if a.scroll < 0 {
 		a.scroll = 0
 	}
+	if a.scrollAnim.from > max {
+		a.scrollAnim.from = max
+	}
+	if a.scrollAnim.from < 0 {
+		a.scrollAnim.from = 0
+	}
+	if a.scrollAnim.active && a.scroll == a.scrollTarget {
+		a.scrollAnim.active = false
+	}
+}
+
+// scrollDuration picks an ease-out duration for a move of distance rows: a
+// single wheel notch or arrow step is quick, a page jump is a bit longer.
+func scrollDuration(distance float64) time.Duration {
+	d := math.Abs(distance)
+	if d > 10 {
+		d = 10
+	}
+	return 80*time.Millisecond + time.Duration(d*18*float64(time.Millisecond))
+}
+
+// scrollTo starts an animated scroll towards target (in rows). With smooth
+// scrolling disabled the list jumps to the target immediately.
+func (a *App) scrollTo(target float64, now time.Time) {
+	a.advanceScroll(now)
+	a.scrollTarget = target
+	a.scrollAnim.active = false
+	a.clampScroll()
+	if !a.th.Scrolling.Smooth || a.scroll == a.scrollTarget {
+		a.scroll = a.scrollTarget
+		a.scrollAnim.active = false
+		return
+	}
+	dur := scrollDuration(a.scrollTarget - a.scroll)
+	if dur <= 0 {
+		a.scroll = a.scrollTarget
+		return
+	}
+	a.scrollAnim = scrollAnimState{active: true, from: a.scroll, start: now, dur: dur}
+}
+
+// advanceScroll computes the displayed scroll position for the given time.
+func (a *App) advanceScroll(now time.Time) {
+	if !a.scrollAnim.active {
+		a.scroll = a.scrollTarget
+		return
+	}
+	an := a.scrollAnim
+	if now.Before(an.start) {
+		now = an.start
+	}
+	if elapsed := now.Sub(an.start); elapsed >= an.dur {
+		a.scroll = a.scrollTarget
+		a.scrollAnim.active = false
+		return
+	} else {
+		p := float64(elapsed) / float64(an.dur)
+		// Ease-out cubic: fast start, gentle landing.
+		eased := 1 - math.Pow(1-p, 3)
+		a.scroll = an.from + (a.scrollTarget-an.from)*eased
+	}
+	if math.Abs(a.scroll-a.scrollTarget) < 1e-4 {
+		a.scroll = a.scrollTarget
+		a.scrollAnim.active = false
+	}
+}
+
+// followCursor moves the scroll target with the selection after a keyboard
+// move. The cursor keeps the screen row it had before the move, so the list
+// scrolls smoothly under a stationary selection. Near the ends the scroll is
+// clamped and the selection moves within the viewport instead.
+func (a *App) followCursor(oldCursor int, now time.Time) {
+	rows := a.geom.rows
+	if rows <= 0 {
+		return
+	}
+	anchor := float64(oldCursor) - a.scrollTarget
+	if anchor < 0 {
+		anchor = 0
+	}
+	if anchor > float64(rows-1) {
+		anchor = float64(rows - 1)
+	}
+	a.scrollTo(float64(a.m.cursor)-anchor, now)
 }
 
 // ensureVisible scrolls the list so the cursor is on screen. While the user is
 // scrolling with the wheel or dragging the scrollbar the view is left alone,
 // otherwise the selection would snap back on every frame.
 func (a *App) ensureVisible() {
+	if !a.scrollAnim.active {
+		a.scrollTarget = a.scroll
+	}
 	a.clampScroll()
 	if a.manualScroll {
 		return
 	}
 	rows := a.geom.rows
 	if rows <= 0 {
+		a.scroll = a.scrollTarget
 		return
 	}
-	if a.m.cursor < a.scroll {
-		a.scroll = a.m.cursor
+	top := a.scrollTarget
+	if float64(a.m.cursor) < top {
+		top = float64(a.m.cursor)
 	}
-	if a.m.cursor >= a.scroll+rows {
-		a.scroll = a.m.cursor - rows + 1
+	if float64(a.m.cursor) >= top+float64(rows) {
+		top = float64(a.m.cursor - rows + 1)
 	}
-	a.clampScroll()
+	if top != a.scrollTarget {
+		a.scrollTarget = top
+		a.scrollAnim.active = false
+		a.clampScroll()
+		a.scroll = a.scrollTarget
+	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"image/color"
+	"math"
 	"strings"
 
 	"gioui.org/font"
@@ -41,10 +42,11 @@ type geometry struct {
 	scrollbar   image.Rectangle
 	scrollThumb image.Rectangle
 
-	rowH    int
-	rows    int
-	lineH   int
-	listTop int
+	rowH       int
+	rows       int
+	lineH      int
+	listTop    int
+	rowsBottom int
 }
 
 // lineHeight estimates the height of one text line of the given size.
@@ -335,6 +337,7 @@ func (a *App) drawList(gtx layout.Context, r image.Rectangle, radius, bw, hpad, 
 	}
 	g.rows = rowsArea.Dy() / g.rowH
 	g.listTop = rowsArea.Min.Y
+	g.rowsBottom = rowsArea.Max.Y
 
 	// Register the pointer handler for the whole list frame. Without this
 	// registration Gio never routes clicks, hover or wheel events to the app.
@@ -357,96 +360,99 @@ func (a *App) drawList(gtx layout.Context, r image.Rectangle, radius, bw, hpad, 
 		return
 	}
 
-	// Clamp the scroll window.
-	maxScroll := len(a.m.filtered) - g.rows
-	if maxScroll < 0 {
-		maxScroll = 0
+	// Clamp the scroll window. The displayed position is fractional during a
+	// smooth scroll: start is the first (possibly partially visible) row and
+	// off is how many pixels of it are scrolled above the list viewport.
+	a.clampScroll()
+	start := int(math.Floor(a.scroll))
+	off := int(math.Floor((a.scroll - float64(start)) * float64(g.rowH)))
+	if off < 0 {
+		off = 0
 	}
-	start := a.scroll
-	if start > maxScroll {
-		start = maxScroll
+	if off >= g.rowH {
+		off = 0
 	}
-	if start < 0 {
-		start = 0
-	}
-	a.scroll = start
 
-	for i := 0; i < g.rows; i++ {
-		idx := start + i
-		if idx >= len(a.m.filtered) {
-			break
-		}
-		e := a.m.filtered[idx]
-		top := rowsArea.Min.Y + i*g.rowH
-		rr := image.Rect(rowsArea.Min.X, top, rowsArea.Max.X, top+g.rowH)
-		selected := idx == a.m.cursor
-		padded := rr.Inset(1)
-
-		switch {
-		case selected:
-			fillRoundRect(gtx, padded, radius, th.Selection)
-			// Accent bar marks the active row even for low-contrast selections.
-			bar := image.Rect(padded.Min.X, padded.Min.Y+2, padded.Min.X+gtx.Dp(unit.Dp(3)), padded.Max.Y-2)
-			fillRoundRect(gtx, bar, 2, th.Accent)
-		case idx == a.hover:
-			fillRoundRect(gtx, padded, radius, th.rowHover())
-		}
-
-		nameCol := th.Fg
-		secondCol := th.Hint
-		if selected {
-			nameCol = th.SelectionFg
-			secondCol = th.SelectionFg
-		}
-
-		rowPad := gtx.Dp(unit.Dp(th.Indents.Row))
-		if rowPad < 0 {
-			rowPad = 0
-		}
-		left := rr.Min.X + gtx.Dp(unit.Dp(3)) + rowPad
-		right := rr.Max.X - rowPad
-		textArea := image.Rect(left, rr.Min.Y, right, rr.Max.Y)
-
-		// Application icon, if enabled. The entry is drawn left of the name.
-		if th.Icons.Enabled && iconPx > 0 {
-			iconBox := image.Rect(left, rr.Min.Y+(rr.Dy()-iconPx)/2, left+iconPx, rr.Min.Y+(rr.Dy()-iconPx)/2+iconPx)
-			a.drawEntryIcon(gtx, e, iconBox, selected)
-			textArea.Min.X = iconBox.Max.X + gtx.Dp(unit.Dp(8))
-		}
-
-		// Binary/command on the right, dimmed, when there is room for it.
-		cmd := cleanExec(e.Exec)
-		if cmd != "" && textArea.Dx() > gtx.Dp(unit.Dp(220)) {
-			secW := textArea.Dx() * 2 / 5
-			sec := image.Rect(textArea.Max.X-secW, textArea.Min.Y, textArea.Max.X, textArea.Max.Y)
-			a.drawText(gtx, cmd, th.Fonts.HintSize, secondCol, a.face(false), sec, text.End)
-			textArea.Max.X = sec.Min.X - gtx.Dp(unit.Dp(8))
-		}
-
-		// Favorite marker: a small accent dot on the left.
-		if a.m.isFavorite(e) {
-			dot := gtx.Dp(unit.Dp(5))
-			if dot < 3 {
-				dot = 3
+	if g.rows > 0 {
+		rowClip := clip.Rect(rowsArea).Push(gtx.Ops)
+		for i := 0; i <= g.rows; i++ {
+			idx := start + i
+			if idx < 0 || idx >= len(a.m.filtered) {
+				continue
 			}
-			cy := rr.Min.Y + rr.Dy()/2
-			col := th.Accent
+			e := a.m.filtered[idx]
+			top := rowsArea.Min.Y + i*g.rowH - off
+			rr := image.Rect(rowsArea.Min.X, top, rowsArea.Max.X, top+g.rowH)
+			selected := idx == a.m.cursor
+			padded := rr.Inset(1)
+
+			switch {
+			case selected:
+				fillRoundRect(gtx, padded, radius, th.Selection)
+				// Accent bar marks the active row even for low-contrast selections.
+				bar := image.Rect(padded.Min.X, padded.Min.Y+2, padded.Min.X+gtx.Dp(unit.Dp(3)), padded.Max.Y-2)
+				fillRoundRect(gtx, bar, 2, th.Accent)
+			case idx == a.hover:
+				fillRoundRect(gtx, padded, radius, th.rowHover())
+			}
+
+			nameCol := th.Fg
+			secondCol := th.Hint
 			if selected {
-				col = th.SelectionFg
+				nameCol = th.SelectionFg
+				secondCol = th.SelectionFg
 			}
-			// Keep the dot in the gap between the icon and the name, or at the
-			// left edge when icons are disabled.
-			dx := textArea.Min.X
-			if th.Icons.Enabled && iconPx > 0 {
-				dx = textArea.Min.X - gtx.Dp(unit.Dp(5))
-			}
-			fillRect(gtx, image.Rect(dx, cy-dot/2, dx+dot, cy-dot/2+dot), col)
-			if !th.Icons.Enabled || iconPx <= 0 {
-				textArea.Min.X += dot + gtx.Dp(unit.Dp(6))
-			}
-		}
 
-		a.drawText(gtx, e.Name, th.Fonts.Size, nameCol, a.face(false), textArea, text.Start)
+			rowPad := gtx.Dp(unit.Dp(th.Indents.Row))
+			if rowPad < 0 {
+				rowPad = 0
+			}
+			left := rr.Min.X + gtx.Dp(unit.Dp(3)) + rowPad
+			right := rr.Max.X - rowPad
+			textArea := image.Rect(left, rr.Min.Y, right, rr.Max.Y)
+
+			// Application icon, if enabled. The entry is drawn left of the name.
+			if th.Icons.Enabled && iconPx > 0 {
+				iconBox := image.Rect(left, rr.Min.Y+(rr.Dy()-iconPx)/2, left+iconPx, rr.Min.Y+(rr.Dy()-iconPx)/2+iconPx)
+				a.drawEntryIcon(gtx, e, iconBox, selected)
+				textArea.Min.X = iconBox.Max.X + gtx.Dp(unit.Dp(8))
+			}
+
+			// Binary/command on the right, dimmed, when there is room for it.
+			cmd := cleanExec(e.Exec)
+			if cmd != "" && textArea.Dx() > gtx.Dp(unit.Dp(220)) {
+				secW := textArea.Dx() * 2 / 5
+				sec := image.Rect(textArea.Max.X-secW, textArea.Min.Y, textArea.Max.X, textArea.Max.Y)
+				a.drawText(gtx, cmd, th.Fonts.HintSize, secondCol, a.face(false), sec, text.End)
+				textArea.Max.X = sec.Min.X - gtx.Dp(unit.Dp(8))
+			}
+
+			// Favorite marker: a small accent dot on the left.
+			if a.m.isFavorite(e) {
+				dot := gtx.Dp(unit.Dp(5))
+				if dot < 3 {
+					dot = 3
+				}
+				cy := rr.Min.Y + rr.Dy()/2
+				col := th.Accent
+				if selected {
+					col = th.SelectionFg
+				}
+				// Keep the dot in the gap between the icon and the name, or at the
+				// left edge when icons are disabled.
+				dx := textArea.Min.X
+				if th.Icons.Enabled && iconPx > 0 {
+					dx = textArea.Min.X - gtx.Dp(unit.Dp(5))
+				}
+				fillRect(gtx, image.Rect(dx, cy-dot/2, dx+dot, cy-dot/2+dot), col)
+				if !th.Icons.Enabled || iconPx <= 0 {
+					textArea.Min.X += dot + gtx.Dp(unit.Dp(6))
+				}
+			}
+
+			a.drawText(gtx, e.Name, th.Fonts.Size, nameCol, a.face(false), textArea, text.Start)
+		}
+		rowClip.Pop()
 	}
 
 	// Scrollbar: a rounded pill track on the right side of the panel, with a
@@ -461,10 +467,17 @@ func (a *App) drawList(gtx layout.Context, r image.Rectangle, radius, bw, hpad, 
 		if thumbH < barW*2 {
 			thumbH = barW * 2
 		}
-		maxScroll = total - g.rows
+		maxScroll := float64(total - g.rows)
 		off := 0
 		if maxScroll > 0 {
-			off = (track.Dy() - thumbH) * start / maxScroll
+			ratio := a.scroll / maxScroll
+			if ratio < 0 {
+				ratio = 0
+			}
+			if ratio > 1 {
+				ratio = 1
+			}
+			off = int(math.Round(float64(track.Dy()-thumbH) * ratio))
 		}
 		thumb := image.Rect(track.Min.X, track.Min.Y+off, track.Max.X, track.Min.Y+off+thumbH)
 		fillRoundRect(gtx, thumb, barW/2, th.Accent)

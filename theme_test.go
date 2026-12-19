@@ -346,6 +346,7 @@ path = "~/icons/firefox.png"
 [theme.scrolling]
 natural = true
 speed = 5
+smooth = false
 `)
 	cfg, errMsg := loadConfig(path)
 	if errMsg != "" {
@@ -384,7 +385,7 @@ speed = 5
 	if cfg.Theme.Icons.Custom[0].Match != "Firefox" || !strings.HasSuffix(cfg.Theme.Icons.Custom[0].Path, "icons/firefox.png") {
 		t.Errorf("custom icon = %+v", cfg.Theme.Icons.Custom[0])
 	}
-	if !cfg.Theme.Scrolling.Natural || cfg.Theme.Scrolling.Speed != 5 {
+	if !cfg.Theme.Scrolling.Natural || cfg.Theme.Scrolling.Speed != 5 || cfg.Theme.Scrolling.Smooth {
 		t.Errorf("scrolling = %+v", cfg.Theme.Scrolling)
 	}
 }
@@ -437,10 +438,10 @@ func TestDefaultThemeNewDefaults(t *testing.T) {
 	if !cfg.Icons.Enabled || cfg.Icons.Size != 22 || cfg.Icons.Theme != "" {
 		t.Errorf("default icons = %+v, want enabled at 22 dp", cfg.Icons)
 	}
-	if cfg.Scrolling.Natural || cfg.Scrolling.Speed != 1 {
-		t.Errorf("default scrolling = %+v, want linear at 1 row per notch", cfg.Scrolling)
+	if cfg.Scrolling.Natural || cfg.Scrolling.Speed != 1 || !cfg.Scrolling.Smooth {
+		t.Errorf("default scrolling = %+v, want linear, smooth, 1 row per notch", cfg.Scrolling)
 	}
-	for _, key := range []string{"[theme.title]", "[theme.icons]", "[[theme.icons.custom]]", "[theme.scrolling]", "natural =", "frame =", "size = 22", "speed ="} {
+	for _, key := range []string{"[theme.title]", "[theme.icons]", "[[theme.icons.custom]]", "[theme.scrolling]", "natural =", "frame =", "size = 22", "speed =", "smooth ="} {
 		if !strings.Contains(defaultConfigTOML, key) {
 			t.Errorf("default config is missing %q", key)
 		}
@@ -476,7 +477,20 @@ func TestThemeNormalizeNewFields(t *testing.T) {
 		t.Errorf("custom icon = %+v, want trimmed/expanded", cfg.Icons.Custom[0])
 	}
 	if cfg.Scrolling.Speed != 20 {
-		t.Errorf("scroll speed = %d, want clamped to 20", cfg.Scrolling.Speed)
+		t.Errorf("scroll speed = %v, want clamped to 20", cfg.Scrolling.Speed)
+	}
+
+	// Fractional speeds are accepted and clamped at the lower bound.
+	cfg = defaultThemeConfig()
+	cfg.Scrolling.Speed = 0.25
+	cfg.normalize()
+	if cfg.Scrolling.Speed != 0.25 {
+		t.Errorf("fractional scroll speed = %v, want 0.25", cfg.Scrolling.Speed)
+	}
+	cfg.Scrolling.Speed = 0.01
+	cfg.normalize()
+	if cfg.Scrolling.Speed != 0.1 {
+		t.Errorf("tiny scroll speed = %v, want clamped to 0.1", cfg.Scrolling.Speed)
 	}
 
 	// Zero values fall back to the defaults.
@@ -485,7 +499,7 @@ func TestThemeNormalizeNewFields(t *testing.T) {
 	cfg.Scrolling.Speed = 0
 	cfg.normalize()
 	if cfg.Icons.Size != 22 || cfg.Scrolling.Speed != 1 {
-		t.Errorf("zero values not defaulted: icons %d speed %d", cfg.Icons.Size, cfg.Scrolling.Speed)
+		t.Errorf("zero values not defaulted: icons %d speed %v", cfg.Icons.Size, cfg.Scrolling.Speed)
 	}
 }
 

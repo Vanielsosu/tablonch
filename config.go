@@ -162,13 +162,16 @@ type customIcon struct {
 	Path string `toml:"path"`
 }
 
-// themeScrolling controls the mouse wheel.
+// themeScrolling controls the mouse wheel and list animation.
 type themeScrolling struct {
 	// Natural inverts the wheel direction (content follows the wheel, like a
 	// touchpad): wheel down moves the list towards the top.
 	Natural bool `toml:"natural"`
-	// Speed is the number of result rows moved per wheel notch.
-	Speed int `toml:"speed"`
+	// Speed is the number of result rows moved per wheel notch. Fractional
+	// values (for example 0.5) give finer scroll steps.
+	Speed float64 `toml:"speed"`
+	// Smooth animates wheel and keyboard scrolling; false jumps instantly.
+	Smooth bool `toml:"smooth"`
 }
 
 // defaultConfigTOML is written when the configuration file is missing.
@@ -278,8 +281,10 @@ theme = ""
 [theme.scrolling]
 # Natural inverts the mouse wheel direction (touchpad-like).
 natural = false
-# Rows moved per mouse-wheel notch.
+# Rows moved per mouse-wheel notch; fractional values (e.g. 0.5) are allowed.
 speed = 1
+# Smooth animated scrolling for the wheel and keyboard navigation.
+smooth = true
 
 # Manually added entries: they behave like any other launcher entry.
 # Uncomment and edit to add your own commands.
@@ -313,7 +318,7 @@ func defaultThemeConfig() themeConfig {
 		Title:     themeTitle{Show: true, Frame: true},
 		Hints:     themeHints{Show: true, Frame: true},
 		Icons:     themeIcons{Enabled: true, Size: 22},
-		Scrolling: themeScrolling{Speed: 1},
+		Scrolling: themeScrolling{Speed: 1, Smooth: true},
 	}
 }
 
@@ -465,7 +470,21 @@ func (t *themeConfig) normalize() {
 	}
 	t.Icons.Custom = custom
 
-	t.Scrolling.Speed = clampInt(t.Scrolling.Speed, 0, 1, 20, def.Scrolling.Speed)
+	t.Scrolling.Speed = clampFloat(t.Scrolling.Speed, 0, 0.1, 20, def.Scrolling.Speed)
+}
+
+// clampFloat: when v is zero, use def; otherwise clamp v into [lo,hi].
+func clampFloat(v, zero, lo, hi, def float64) float64 {
+	if v == zero {
+		return def
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 // clampBounds clamps v into [lo,hi] without treating any value as unset.

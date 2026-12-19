@@ -60,8 +60,10 @@ Gio, the TOML parser and their transitive packages.
   icon theme is preferred, `hicolor`/`Adwaita`/`breeze` are fallbacks), with a
   monogram placeholder when no icon is installed and per-application custom
   icons from the configuration.
-- Scroll settings: the wheel step and natural (inverted) scrolling are
-  configurable; the scrollbar is a rounded pill that stays inside the list frame.
+- Smooth scrolling: wheel and keyboard scrolling are animated, the selected row
+  stays at its screen position while arrow keys move the list under it, and the
+  wheel step (fractional values included), natural direction and animation can
+  be configured; the scrollbar is a rounded pill that stays inside the list frame.
 - Optional keyboard-layout switch to `en_us` on start, with an option to restore
   the previous layout on exit.
 - UTF-8 input (Cyrillic included), paste, Home/End/Delete editing.
@@ -145,7 +147,7 @@ Prebuilt Linux binaries are attached to the
 [releases](https://github.com/Vanielsosu/tablonch/releases):
 
 ```sh
-tar -xzf tablonch_1.0.1_linux_amd64.tar.gz
+tar -xzf tablonch_1.0.2_linux_amd64.tar.gz
 install -Dm755 tablonch ~/.local/bin/tablonch
 ```
 
@@ -197,7 +199,7 @@ it.
 | mouse over the list | highlight a row |
 | click a row | run it (and keep the search field focused) |
 | drag the scrollbar / click the scrollbar track | scroll the list with the mouse |
-| wheel | scroll the list; [theme.scrolling] `natural` inverts the direction and `speed` sets the rows per notch |
+| wheel | scroll the list smoothly; [theme.scrolling] `natural` inverts the direction, `speed` sets the rows per notch and `smooth` toggles animation |
 | click the search field | focus it |
 
 ### Search and selection
@@ -382,15 +384,19 @@ path = "/usr/share/pixmaps/archlinux-logo.png"
 
 ### Scrolling
 
-The mouse wheel scrolls the list in whole rows; clicking the scrollbar track
-jumps to that position and dragging the thumb scrolls smoothly. Keyboard
-navigation (<kbd>PgUp</kbd>/<kbd>PgDn</kbd>, arrows) always keeps the selection
-visible, while manual scrolling is not undone by the selected row.
+The list scrolls with smooth, animated motion. The mouse wheel moves the list
+by `speed` rows per notch (fractional steps such as `0.5` are allowed) and the
+scrollbar can be clicked or dragged. With the arrow keys (and PgUp/PgDn,
+Home/End) the selected row keeps its current screen position while the list
+glides underneath it; near the top or bottom the view clamps and the selection
+moves inside the viewport instead. Manual wheel scrolling is not undone by the
+selected row.
 
 | `[theme.scrolling]` key | Default | Meaning |
 | :-- | :-- | :-- |
 | `natural` | `false` | invert the wheel direction (content follows the fingers, like touchpads) |
-| `speed` | 1 | rows scrolled per wheel notch, 1–20 |
+| `speed` | 1 | rows scrolled per wheel notch, 0.1–20; fractional values are allowed |
+| `smooth` | `true` | animate wheel and keyboard scrolling; `false` jumps instantly |
 
 ### Full example
 
@@ -455,14 +461,15 @@ path = "/usr/share/pixmaps/archlinux-logo.png"
 
 [theme.scrolling]
 natural = false
-speed = 3
+speed = 1.5
+smooth = true
 ```
 
 `tablonch -print-theme` shows exactly what was resolved, including where the
 colors came from:
 
 ```text
-Tablonch 1.0.1 theme
+Tablonch 1.0.2 theme
   source:      GTK theme Breeze-Dark (/usr/share/themes/Breeze-Dark/gtk-3.0/gtk.css)
   dark:        true
   colors:
@@ -489,7 +496,7 @@ Tablonch 1.0.1 theme
   icons:
     enabled true · size 22 dp · theme breeze-dark · custom 0 · roots 7
   scrolling:
-    natural false · speed 1
+    natural false · smooth true · speed 1
   window:      760 x 560 dp
   entries:     51 (favorites pinned: 0)
 ```
@@ -538,7 +545,7 @@ keywords = ["mytool", "tool"]
 | `[theme.title]` | table | — | title panel: `show`, `text`, `frame` |
 | `[theme.hints]` | table | — | footer hints: `show`, `frame`, `text`, `search_placeholder` |
 | `[theme.icons]` | table | — | application icons: `enabled`, `size`, `theme`, `[[theme.icons.custom]]` overrides |
-| `[theme.scrolling]` | table | — | `natural` direction and wheel `speed` |
+| `[theme.scrolling]` | table | — | `natural` direction, wheel `speed` and `smooth` animation |
 
 Notes:
 

@@ -174,7 +174,7 @@ func printThemeInfo(m model, th *Theme) {
 	fmt.Printf("    enabled %v · size %d dp · theme %s · custom %d · roots %d\n",
 		th.Icons.Enabled, th.Icons.Size, th.Icons.Theme, len(th.Icons.Custom), len(th.Icons.Dirs))
 	fmt.Printf("  scrolling:\n")
-	fmt.Printf("    natural %v · speed %d\n", th.Scrolling.Natural, th.Scrolling.Speed)
+	fmt.Printf("    natural %v · smooth %v · speed %g\n", th.Scrolling.Natural, th.Scrolling.Smooth, th.Scrolling.Speed)
 	fmt.Printf("  window:      %d x %d dp\n", th.Width, th.Height)
 	if len(th.Notes) > 0 {
 		fmt.Printf("  notes:\n")
