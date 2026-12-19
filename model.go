@@ -70,6 +70,7 @@ type model struct {
 	tabCands     []string
 	tabIndex     int
 	tabReplaceAt int
+	tabReverse   bool
 
 	// Man flag cache: man runs once per command and in the background.
 	flagCache map[string]flagResult
@@ -119,14 +120,14 @@ func appendAppImages(entries []Entry) []Entry {
 }
 
 // appendCustomEntries adds user-defined entries from the configuration.
-// Keywords are appended to the precomputed lowercase name, so they are
-// searchable without showing up in the list.
+// Keywords are stored separately from the name, so they remain searchable
+// without breaking exact-name ranking or favorites.
 func appendCustomEntries(entries []Entry, custom []customEntry) []Entry {
 	for _, c := range custom {
 		e := Entry{Name: c.Name, Exec: c.Command}
 		e.prepare()
 		if len(c.Keywords) > 0 {
-			e.nameLower += " " + strings.ToLower(strings.Join(c.Keywords, " "))
+			e.keywordsLower = strings.ToLower(strings.Join(c.Keywords, " "))
 		}
 		entries = append(entries, e)
 	}
@@ -168,9 +169,6 @@ func newModel(cfg config, cfgErr string) model {
 	}
 	return m
 }
-
-// initialModel builds the model with the default configuration (tests).
-func initialModel() model { return newModel(defaultConfig(), "") }
 
 // scanBinNames collects Tab candidates: $PATH binaries, extra directories from
 // the configuration and AppImage names, sorted and deduplicated. It runs in the
@@ -287,7 +285,7 @@ func (m *model) refilter() {
 		e := &m.all[i]
 		name := e.lowerName()
 		exec := e.lowerExec()
-		if !strings.Contains(name, q) && !strings.Contains(exec, q) {
+		if !strings.Contains(name, q) && !strings.Contains(exec, q) && !strings.Contains(e.keywordsLower, q) {
 			continue
 		}
 		rank, pos := rankMatch(q, e)
@@ -327,21 +325,39 @@ func (m *model) resetTab() {
 	m.tabCands = nil
 	m.tabIndex = -1
 	m.tabReplaceAt = 0
+	m.tabReverse = false
+}
+
+// stepIndex advances cur by one step in the range [0,n), wrapping around, or
+// backwards when reverse is true. A negative cur starts from -1: forward goes
+// to 0, reverse goes to n-1.
+func stepIndex(cur, n int, reverse bool) int {
+	if n <= 0 {
+		return -1
+	}
+	if reverse {
+		if cur < 0 {
+			return n - 1
+		}
+		return (cur - 1 + n) % n
+	}
+	return (cur + 1) % n
 }
 
 // cycleTab handles the Tab key: with a single word it completes the binary
-// name, with a command followed by arguments it completes man flags. When the
-// man page has to be read, cycleTab returns the command name; the caller runs
-// readFlags in the background and feeds the result back with applyFlags.
-func (m *model) cycleTab() (loadCmd string) {
+// name, with a command followed by arguments it completes man flags. reverse
+// is true for Shift+Tab. When the man page has to be read, cycleTab returns
+// the command name; the caller runs readFlags in the background and feeds the
+// result back with applyFlags.
+func (m *model) cycleTab(reverse bool) (loadCmd string) {
 	if !strings.ContainsAny(m.filter, " \t") {
-		m.cycleBin()
+		m.cycleBin(reverse)
 		return ""
 	}
-	return m.cycleFlag()
+	return m.cycleFlag(reverse)
 }
 
-func (m *model) cycleBin() {
+func (m *model) cycleBin(reverse bool) {
 	if !m.binsReady {
 		m.message = m.msg.LoadingBins
 		return
@@ -368,7 +384,7 @@ func (m *model) cycleBin() {
 	if len(m.tabCands) == 0 {
 		return
 	}
-	m.tabIndex = (m.tabIndex + 1) % len(m.tabCands)
+	m.tabIndex = stepIndex(m.tabIndex, len(m.tabCands), reverse)
 	m.filter = m.tabCands[m.tabIndex]
 	m.refilter()
 	// The substituted candidate also becomes the highlighted list entry.
@@ -380,7 +396,7 @@ func (m *model) cycleBin() {
 // The first Tab queues the man read and releases the UI immediately: man used to
 // run directly in the update loop and froze the window for 20–200 ms. Repeated
 // Tab while loading adds nothing, and with a warm cache it is instant.
-func (m *model) cycleFlag() (loadCmd string) {
+func (m *model) cycleFlag(reverse bool) (loadCmd string) {
 	head, _ := splitHeadTail(m.filter)
 	lastSpace := strings.LastIndexAny(m.filter, " \t")
 	replaceAt := lastSpace + 1
@@ -393,6 +409,7 @@ func (m *model) cycleFlag() (loadCmd string) {
 		m.tabPrefix = strings.ToLower(m.filter[replaceAt:])
 		m.tabIndex = -1
 		m.tabCands = m.tabCands[:0]
+		m.tabReverse = reverse
 
 		if !manAvailable() {
 			m.message = fmt.Sprintf(m.msg.ManNotFound, head)
@@ -410,7 +427,7 @@ func (m *model) cycleFlag() (loadCmd string) {
 				return ""
 			}
 			m.message = ""
-			m.advanceFlag()
+			m.advanceFlag(reverse)
 			return ""
 		}
 
@@ -424,7 +441,7 @@ func (m *model) cycleFlag() (loadCmd string) {
 	}
 
 	if len(m.tabCands) > 0 {
-		m.advanceFlag()
+		m.advanceFlag(reverse)
 	}
 	return ""
 }
@@ -465,7 +482,7 @@ func (m *model) applyFlags(msg flagsLoadedMsg) {
 	}
 	m.message = ""
 	m.tabIndex = -1
-	m.advanceFlag()
+	m.advanceFlag(m.tabReverse)
 }
 
 func (m *model) buildFlagCands() {
@@ -478,11 +495,11 @@ func (m *model) buildFlagCands() {
 	}
 }
 
-func (m *model) advanceFlag() {
+func (m *model) advanceFlag(reverse bool) {
 	if len(m.tabCands) == 0 || m.tabReplaceAt > len(m.filter) {
 		return
 	}
-	m.tabIndex = (m.tabIndex + 1) % len(m.tabCands)
+	m.tabIndex = stepIndex(m.tabIndex, len(m.tabCands), reverse)
 	m.filter = m.filter[:m.tabReplaceAt] + m.tabCands[m.tabIndex]
 	m.refilter()
 	if m.tabCmd != "" {

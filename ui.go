@@ -84,8 +84,9 @@ func drawPanel(gtx layout.Context, r image.Rectangle, radius, width int, border,
 	if r.Empty() {
 		return
 	}
-	if width < 1 {
-		width = 1
+	if width <= 0 {
+		fillRoundRect(gtx, r, radius, fill)
+		return
 	}
 	fillRoundRect(gtx, r, radius, border)
 	inner := r.Inset(width)

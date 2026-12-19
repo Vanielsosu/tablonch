@@ -26,9 +26,10 @@ type Entry struct {
 
 	// Precomputed search keys: filled during scanning so that strings.ToLower is
 	// not called for every entry on every keystroke.
-	nameLower string
-	execLower string
-	binLower  string
+	nameLower     string
+	execLower     string
+	binLower      string
+	keywordsLower string
 }
 
 // prepare fills the search keys of an entry.
@@ -247,7 +248,9 @@ func parseDesktopFile(path string) (Entry, bool) {
 				entry.Name = val
 			}
 		case "Exec":
-			entry.Exec = val
+			if entry.Exec == "" {
+				entry.Exec = strings.TrimSpace(val)
+			}
 		case "Icon":
 			entry.Icon = strings.TrimSpace(val)
 		case "NoDisplay":
@@ -366,7 +369,7 @@ func flagsFromMan(cmd string) ([]string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	c := exec.CommandContext(ctx, manPath, cmd)
+	c := exec.CommandContext(ctx, manPath, "--", cmd)
 	c.Env = append(os.Environ(), "MANWIDTH=120", "MANPAGER=cat", "PAGER=cat")
 	data, err := c.Output()
 	if err != nil && len(data) == 0 {
@@ -502,6 +505,16 @@ func rankMatch(q string, e *Entry) (rank, pos int) {
 	}
 	check(e.lowerName())
 	check(e.lowerBin())
+	// Keywords are a lower tier than the name and binary: they can raise a
+	// generic match to rankWordStart but must never beat a name match.
+	if s := e.keywordsLower; s != "" {
+		if i := strings.Index(s, q); i >= 0 {
+			r := rankWordStart
+			if r > rank || (r == rank && i < pos) {
+				rank, pos = r, i
+			}
+		}
+	}
 	return rank, pos
 }
 

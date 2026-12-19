@@ -85,6 +85,7 @@ Gio, the TOML parser and their transitive packages.
 | Go **1.26+** | compiler; the SVG icon decoder requires Go 1.26 |
 | C compiler + pkg-config | Gio talks to X11/Wayland/EGL through cgo |
 | X11 **or** Wayland headers, plus EGL/GLES and xkbcommon | windowing, input, clipboard and the GL context |
+| Vulkan headers (`vulkan-headers` / `libvulkan-dev`) | Gio compiles its Vulkan backend by default; build with `-tags novulkan` to omit it |
 
 Only the session type you build for needs its headers; a binary with both
 backends is the normal case. Install the Go toolchain, a C compiler and the
@@ -93,23 +94,24 @@ headers for your session:
 ```sh
 # X11 — Arch
 sudo pacman -S go gcc pkgconf libx11 libx11-xcb libxcursor libxrandr \
-    libxinerama libxi libxext libxkbcommon libxkbcommon-x11 mesa
+    libxinerama libxi libxext libxkbcommon libxkbcommon-x11 mesa vulkan-headers
 
 # X11 — Debian / Ubuntu
 sudo apt install golang gcc pkg-config libx11-dev libx11-xcb-dev libxcursor-dev \
     libxrandr-dev libxinerama-dev libxi-dev libxext-dev libxkbcommon-dev \
-    libxkbcommon-x11-dev libegl-dev libgles2 libgl1-mesa-dev
+    libxkbcommon-x11-dev libegl-dev libgles2 libgl1-mesa-dev libvulkan-dev
 
 # Wayland — Arch
-sudo pacman -S go gcc pkgconf wayland wayland-protocols libxkbcommon mesa
+sudo pacman -S go gcc pkgconf wayland wayland-protocols libxkbcommon mesa vulkan-headers
 
 # Wayland — Debian / Ubuntu
 sudo apt install golang gcc pkg-config libwayland-dev wayland-protocols \
-    libxkbcommon-dev libegl-dev libgles2 libgl1-mesa-dev
+    libxkbcommon-dev libegl-dev libgles2 libgl1-mesa-dev libvulkan-dev
 ```
 
 Fedora uses `dnf install` with the matching `-devel` packages. The renderer is
-2D only, so no specific GPU is required.
+2D only, so no specific GPU is required. The Vulkan header only satisfies the
+default build of Gio's backend; `go build -tags novulkan .` skips it.
 
 ### Runtime dependencies
 
@@ -143,7 +145,7 @@ Prebuilt Linux binaries are attached to the
 [releases](https://github.com/Vanielsosu/tablonch/releases):
 
 ```sh
-tar -xzf tablonch_1.0.0_linux_amd64.tar.gz
+tar -xzf tablonch_1.0.1_linux_amd64.tar.gz
 install -Dm755 tablonch ~/.local/bin/tablonch
 ```
 
@@ -460,7 +462,7 @@ speed = 3
 colors came from:
 
 ```text
-Tablonch 1.0.0 theme
+Tablonch 1.0.1 theme
   source:      GTK theme Breeze-Dark (/usr/share/themes/Breeze-Dark/gtk-3.0/gtk.css)
   dark:        true
   colors:
@@ -588,6 +590,10 @@ keystroke is Latin. Backends are detected in this order:
 2. MangoWM — `mmsg dispatch switch_keyboard_layout,<N>`;
 3. Sway — `swaymsg input * xkb_switch_layout <N>`;
 4. X11 — `xkblayout-state` or `xkb-switch` (only outside a Wayland session).
+
+The `-restore-layout` flag does not apply when `TABLONCH_LAYOUT_CMD` is used:
+Tablonch cannot query the previous layout from an arbitrary shell command, so
+there is nothing to restore on exit.
 
 For other compositors pass your own command, for example:
 

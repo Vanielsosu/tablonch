@@ -225,8 +225,11 @@ func resolveThemeEnv(cfg themeConfig, env gtkEnv) *Theme {
 		RowVertical:    cfg.Indents.RowVertical,
 	}
 	t.Frames = frames{
-		Enabled: cfg.Frames.Enabled, Search: cfg.Frames.Search,
-		List: cfg.Frames.List, Width: cfg.Frames.Width, Radius: cfg.Frames.Radius,
+		Enabled: cfg.Frames.Enabled,
+		Search:  cfg.Frames.Enabled && cfg.Frames.Search,
+		List:    cfg.Frames.Enabled && cfg.Frames.List,
+		Width:   cfg.Frames.Width,
+		Radius:  cfg.Frames.Radius,
 	}
 	titleText := cfg.Title.Text
 	if titleText == "" {

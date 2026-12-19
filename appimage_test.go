@@ -102,6 +102,54 @@ func TestScanAppImages(t *testing.T) {
 	}
 }
 
+// TestScanAppImagesSkipsBadSymlinks checks that symlinks are resolved: links to
+// non-executable files, deleted targets and directories must be skipped, while
+// a link to a real executable AppImage is listed.
+func TestScanAppImagesSkipsBadSymlinks(t *testing.T) {
+	root := t.TempDir()
+	write := func(name string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("good.appimage", 0o755)
+	write("target-noexec.bin", 0o644)
+	if err := os.Mkdir(filepath.Join(root, "dir.appimage"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{
+		"link-good.appimage":   "good.appimage",
+		"link-noexec.appimage": "target-noexec.bin",
+		"link-broken.appimage": "missing.appimage",
+		"link-dir.appimage":    "dir.appimage",
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GOLAUNCHER_APPIMAGE_DIRS", root)
+
+	found := map[string]bool{}
+	for _, e := range scanAppImages() {
+		if strings.HasPrefix(e.Path, root+string(os.PathSeparator)) {
+			found[e.Name] = true
+		}
+	}
+	for _, want := range []string{"good", "link-good"} {
+		if !found[want] {
+			t.Errorf("missing entry %q: %v", want, found)
+		}
+	}
+	for _, bad := range []string{"link-noexec", "link-broken", "link-dir"} {
+		if found[bad] {
+			t.Errorf("entry %q should have been skipped", bad)
+		}
+	}
+}
+
 // TestAppImagesIntegrated: initialModel picks AppImage files up as entries
 // and scanBinNames adds their names to the Tab candidates.
 func TestAppImagesIntegrated(t *testing.T) {
@@ -197,11 +245,31 @@ func TestAppImagePathFromExec(t *testing.T) {
 		{"env FOO=1 '/tmp/a.appimage' %u", "/tmp/a.appimage", true},
 		{"/tmp/b.AppImage", "/tmp/b.AppImage", true},
 		{"firefox %u", "", false},
+		{`"/home/user/My App.appimage"`, "/home/user/My App.appimage", true},
+		{`env FOO=1 '/home/user/My App.appimage' --flag`, "/home/user/My App.appimage", true},
+		{`/home/user/My\ App.appimage`, "/home/user/My App.appimage", true},
 	}
 	for _, c := range cases {
 		got, ok := appImagePathFromExec(c.in)
 		if got != c.want || ok != c.ok {
 			t.Errorf("appImagePathFromExec(%q) = (%q,%v), ожидалось (%q,%v)", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestSplitExecArgsQuotesAndEscapes(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{`env FOO=1 "/home/user/My App.appimage" %u`, "env|FOO=1|/home/user/My App.appimage|%u"},
+		{`'/home/user/My App.appimage' --flag`, "/home/user/My App.appimage|--flag"},
+		{`/home/user/My\ App.appimage`, "/home/user/My App.appimage"},
+		{`a "" b`, "a|b"},
+	}
+	for _, c := range cases {
+		if got := strings.Join(splitExecArgs(c.in), "|"); got != c.want {
+			t.Errorf("splitExecArgs(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

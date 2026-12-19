@@ -86,6 +86,30 @@ func TestBuildFontFacesDedupesSearchFamily(t *testing.T) {
 	}
 }
 
+// TestBuildFontFacesDifferentFamiliesConcurrent runs buildFontFaces with two
+// distinct families that both resolve to a real font file, so the parsing and
+// append phases race unless they are serialized. Run with -race.
+func TestBuildFontFacesDifferentFamiliesConcurrent(t *testing.T) {
+	path, err := fcMatch("sans")
+	if err != nil || path == "" {
+		t.Skip("fontconfig is not available in this environment")
+	}
+	path = strings.TrimSpace(strings.Split(path, "\n")[0])
+	match := func(string) (string, error) { return path, nil }
+	faces, _ := buildFontFaces("FamilyA", "FamilyB", match)
+	if len(faces) != len(gofont.Regular())+4 {
+		t.Fatalf("faces = %d, want regular+bold for both families plus embedded fallback (%d)",
+			len(faces), len(gofont.Regular())+4)
+	}
+	got := map[string]int{}
+	for _, f := range faces {
+		got[string(f.Font.Typeface)]++
+	}
+	if got["FamilyA"] != 2 || got["FamilyB"] != 2 {
+		t.Errorf("typefaces = %v, want 2 faces for each family", got)
+	}
+}
+
 func TestBuildFontFacesMissingFile(t *testing.T) {
 	match := func(string) (string, error) { return "/nonexistent/font.ttf", nil }
 	faces, notes := buildFontFaces("sans", "sans", match)

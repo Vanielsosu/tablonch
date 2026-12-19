@@ -437,15 +437,15 @@ func (t *themeConfig) normalize() {
 	t.Fonts.TitleSize = clampInt(t.Fonts.TitleSize, 0, 8, 96, def.Fonts.TitleSize)
 	t.Fonts.HintSize = clampInt(t.Fonts.HintSize, 0, 6, 96, def.Fonts.HintSize)
 
-	t.Indents.Window = clampInt(t.Indents.Window, 0, 0, 240, def.Indents.Window)
-	t.Indents.Content = clampInt(t.Indents.Content, 0, 0, 120, def.Indents.Content)
-	t.Indents.Search = clampInt(t.Indents.Search, 0, 0, 120, def.Indents.Search)
-	t.Indents.SearchVertical = clampInt(t.Indents.SearchVertical, 0, 0, 120, def.Indents.SearchVertical)
-	t.Indents.Row = clampInt(t.Indents.Row, 0, 0, 120, def.Indents.Row)
-	t.Indents.RowVertical = clampInt(t.Indents.RowVertical, 0, 0, 120, def.Indents.RowVertical)
+	t.Indents.Window = clampBounds(t.Indents.Window, 0, 240)
+	t.Indents.Content = clampBounds(t.Indents.Content, 0, 120)
+	t.Indents.Search = clampBounds(t.Indents.Search, 0, 120)
+	t.Indents.SearchVertical = clampBounds(t.Indents.SearchVertical, 0, 120)
+	t.Indents.Row = clampBounds(t.Indents.Row, 0, 120)
+	t.Indents.RowVertical = clampBounds(t.Indents.RowVertical, 0, 120)
 
-	t.Frames.Width = clampInt(t.Frames.Width, 0, 0, 12, def.Frames.Width)
-	t.Frames.Radius = clampInt(t.Frames.Radius, 0, 0, 64, def.Frames.Radius)
+	t.Frames.Width = clampBounds(t.Frames.Width, 0, 12)
+	t.Frames.Radius = clampBounds(t.Frames.Radius, 0, 64)
 
 	t.Title.Text = strings.TrimSpace(t.Title.Text)
 
@@ -466,6 +466,17 @@ func (t *themeConfig) normalize() {
 	t.Icons.Custom = custom
 
 	t.Scrolling.Speed = clampInt(t.Scrolling.Speed, 0, 1, 20, def.Scrolling.Speed)
+}
+
+// clampBounds clamps v into [lo,hi] without treating any value as unset.
+func clampBounds(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 // clampInt: when v is zero, use def; otherwise clamp v into [lo,hi].

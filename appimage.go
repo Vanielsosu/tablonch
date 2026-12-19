@@ -70,21 +70,21 @@ func scanAppImages() []Entry {
 			continue
 		}
 		for _, de := range deList {
-			if de.IsDir() {
-				continue
-			}
 			name := de.Name()
 			if !isAppImageFile(name) {
 				continue
 			}
-			info, err := de.Info()
-			if err != nil {
+			// os.Stat follows symlinks: a link to a non-executable file or to
+			// a deleted target must not be listed, and a link to a directory
+			// must be skipped. Info() would use lstat and see 0777 for links.
+			fullPath := filepath.Join(dir, name)
+			info, err := os.Stat(fullPath)
+			if err != nil || info.IsDir() {
 				continue
 			}
 			if info.Mode().Perm()&0o111 == 0 {
 				continue
 			}
-			fullPath := filepath.Join(dir, name)
 			if _, ok := seen[fullPath]; ok {
 				continue
 			}
@@ -116,13 +116,50 @@ func appImageName(fileName string) string {
 // appImagePathFromExec extracts the AppImage path from an Exec line
 // (quotes and an env VAR=value prefix are taken into account).
 func appImagePathFromExec(execLine string) (string, bool) {
-	for _, f := range strings.Fields(cleanExec(execLine)) {
+	for _, f := range splitExecArgs(cleanExec(execLine)) {
 		f = strings.Trim(f, `'"`)
 		if isAppImageFile(f) {
 			return f, true
 		}
 	}
 	return "", false
+}
+
+// splitExecArgs tokenizes an Exec line respecting single and double quotes and
+// backslash escapes, so paths containing spaces stay in one argument.
+func splitExecArgs(s string) []string {
+	var args []string
+	var cur strings.Builder
+	var quote rune
+	escaped := false
+	for _, r := range s {
+		switch {
+		case escaped:
+			cur.WriteRune(r)
+			escaped = false
+		case r == '\\' && quote != '\'':
+			escaped = true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote = r
+		case r == ' ' || r == '\t':
+			if cur.Len() > 0 {
+				args = append(args, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if cur.Len() > 0 {
+		args = append(args, cur.String())
+	}
+	return args
 }
 
 // appIdentity is the application "identity": lowercase name without punctuation.

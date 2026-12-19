@@ -496,12 +496,23 @@ func TestFramesMasterSwitchDisablesTitleAndHintsFrames(t *testing.T) {
 	// must win when the theme is resolved.
 	cfg.Title.Frame = true
 	cfg.Hints.Frame = true
+	// Search and list frames default to on; the master switch must turn them
+	// off as well.
+	if !cfg.Frames.Search || !cfg.Frames.List {
+		t.Fatalf("test setup: default frames should enable search and list frames: %+v", cfg.Frames)
+	}
 	th := resolveThemeEnv(cfg, gtkEnv{})
 	if th.Title.Frame {
 		t.Error("title frame is on although frames.enabled is false")
 	}
 	if th.Hints.Frame {
 		t.Error("hints frame is on although frames.enabled is false")
+	}
+	if th.Frames.Search {
+		t.Error("search frame is on although frames.enabled is false")
+	}
+	if th.Frames.List {
+		t.Error("list frame is on although frames.enabled is false")
 	}
 	if !th.Title.Show || !th.Hints.Show {
 		t.Error("the master frame switch must not hide the title or hints panels")
@@ -511,5 +522,8 @@ func TestFramesMasterSwitchDisablesTitleAndHintsFrames(t *testing.T) {
 	th = resolveThemeEnv(cfg, gtkEnv{})
 	if !th.Title.Frame || !th.Hints.Frame {
 		t.Error("title/hints frames should be drawn when the element switches are on")
+	}
+	if !th.Frames.Search || !th.Frames.List {
+		t.Error("search/list frames should be drawn when frames.enabled is true")
 	}
 }

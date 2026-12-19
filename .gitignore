@@ -17,3 +17,6 @@
 /dist/
 /build/
 /SHA256SUMS
+
+# Local scratch space (build helpers, downloaded headers)
+/.scratch/

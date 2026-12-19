@@ -17,7 +17,7 @@ func press(m model, keys ...string) model {
 	for _, k := range keys {
 		switch k {
 		case "tab":
-			m.cycleTab()
+			m.cycleTab(false)
 		case "enter":
 			m.run()
 		case "down":
@@ -43,6 +43,9 @@ func press(m model, keys ...string) model {
 	}
 	return m
 }
+
+// initialModel builds the model with the default configuration (tests only).
+func initialModel() model { return newModel(defaultConfig(), "") }
 
 func newTestModel() model {
 	m := initialModel()
@@ -80,7 +83,7 @@ func TestTabBinCompletesFromLoadedList(t *testing.T) {
 	m.setBinNames([]string{"fc-list", "firefox", "fish"})
 	m.SetQuery("fir")
 
-	m.cycleTab()
+	m.cycleTab(false)
 	if m.filter != "firefox" {
 		t.Fatalf("filter = %q (ожидалось firefox)", m.filter)
 	}
@@ -89,7 +92,7 @@ func TestTabBinCompletesFromLoadedList(t *testing.T) {
 func TestTabBinBeforeListLoaded(t *testing.T) {
 	m := newTestModel()
 	m.SetQuery("fir")
-	m.cycleTab()
+	m.cycleTab(false)
 	if m.message == "" {
 		t.Fatal("ожидалось сообщение о фоновой загрузке списка бинарей")
 	}
@@ -101,11 +104,11 @@ func TestTabFlagUsesCache(t *testing.T) {
 	m.flagCache["firefox"] = flagResult{flags: []string{"--help", "--version"}}
 	m.SetQuery("firefox -")
 
-	m.cycleTab()
+	m.cycleTab(false)
 	if m.filter != "firefox --help" {
 		t.Fatalf("filter = %q (ожидалось firefox --help)", m.filter)
 	}
-	m.cycleTab()
+	m.cycleTab(false)
 	if m.filter != "firefox --version" {
 		t.Fatalf("filter = %q (ожидалось firefox --version)", m.filter)
 	}
@@ -116,7 +119,7 @@ func TestTabFlagUsesCache(t *testing.T) {
 func TestTabFlagIsAsync(t *testing.T) {
 	m := newTestModel()
 	m.SetQuery("firefox -")
-	cmd := m.cycleTab()
+	cmd := m.cycleTab(false)
 	if cmd != "firefox" {
 		t.Fatalf("ожидалась фоновая команда чтения man для firefox, получено %q", cmd)
 	}
@@ -131,10 +134,53 @@ func TestTabFlagIsAsync(t *testing.T) {
 	}
 }
 
+// TestTabBinReverseCyclesBackwardsAndWraps checks Shift+Tab in the binary-name
+// completion: it starts at the last candidate and wraps from 0 back to len-1.
+func TestTabBinReverseCyclesBackwardsAndWraps(t *testing.T) {
+	m := newTestModel()
+	m.setBinNames([]string{"alpha", "beta", "gamma"})
+	steps := []string{"gamma", "beta", "alpha", "gamma"}
+	for i, want := range steps {
+		m.cycleTab(true)
+		if m.filter != want {
+			t.Fatalf("step %d: filter = %q, want %q", i, m.filter, want)
+		}
+	}
+}
+
+// TestTabFlagReverseCyclesBackwards checks Shift+Tab with a warm flag cache.
+func TestTabFlagReverseCyclesBackwards(t *testing.T) {
+	m := newTestModel()
+	m.flagCache["firefox"] = flagResult{flags: []string{"--help", "--version"}}
+	m.SetQuery("firefox -")
+	steps := []string{"firefox --version", "firefox --help", "firefox --version"}
+	for i, want := range steps {
+		m.cycleTab(true)
+		if m.filter != want {
+			t.Fatalf("step %d: filter = %q, want %q", i, m.filter, want)
+		}
+	}
+}
+
+// TestTabFlagReverseFirstCandidateAfterAsyncLoad checks that a Shift+Tab that
+// starts the background man read selects the last candidate once flags arrive.
+func TestTabFlagReverseFirstCandidateAfterAsyncLoad(t *testing.T) {
+	m := newTestModel()
+	m.SetQuery("firefox -")
+	cmd := m.cycleTab(true)
+	if cmd != "firefox" {
+		t.Fatalf("expected background man read for firefox, got %q", cmd)
+	}
+	m.applyFlags(flagsLoadedMsg{cmd: "firefox", flags: []string{"--help", "--version"}})
+	if m.filter != "firefox --version" {
+		t.Fatalf("filter = %q, want the last flag after reverse completion", m.filter)
+	}
+}
+
 func TestStaleFlagsDoNotTouchInput(t *testing.T) {
 	m := newTestModel()
 	m.SetQuery("firefox -")
-	m.cycleTab()
+	m.cycleTab(false)
 
 	// The user already typed another command.
 	m.SetQuery("kitty -")
@@ -383,6 +429,42 @@ func TestRankMatchKinds(t *testing.T) {
 	}
 }
 
+// TestCustomEntryKeywordsKeepExactRankAndFavorite checks that custom-entry
+// keywords are searchable without breaking exact-name ranking and favorites.
+func TestCustomEntryKeywordsKeepExactRankAndFavorite(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Favorites = []string{"My Tool"}
+	cfg.Custom = []customEntry{{
+		Name:     "My Tool",
+		Command:  "mytool --flag",
+		Keywords: []string{"alpha", "beta"},
+	}}
+	entries := appendCustomEntries(nil, cfg.Custom)
+	m := modelWith(cfg, entries)
+
+	m.filter = "my tool"
+	m.refilter()
+	if len(m.filtered) != 1 || m.filtered[0].Name != "My Tool" {
+		t.Fatalf("exact-name query did not find the custom entry alone: %v", filteredNames(m))
+	}
+	if rank, _ := rankMatch("my tool", &m.filtered[0]); rank != rankExact {
+		t.Errorf("exact name rank = %d, want rankExact", rank)
+	}
+	if !m.isFavorite(m.filtered[0]) {
+		t.Error("custom entry with keywords must still be recognized as a favorite")
+	}
+
+	// Keywords remain searchable, but only at a lower tier than the name.
+	m.filter = "alpha"
+	m.refilter()
+	if len(m.filtered) != 1 || m.filtered[0].Name != "My Tool" {
+		t.Fatalf("keyword query did not find the custom entry: %v", filteredNames(m))
+	}
+	if rank, _ := rankMatch("alpha", &m.filtered[0]); rank >= rankPrefix {
+		t.Errorf("keyword match rank = %d, must stay below rankPrefix", rank)
+	}
+}
+
 func TestTabBinSelectsMatchingEntry(t *testing.T) {
 	m := newTestModel()
 	m.setBinNames([]string{"code", "code-insiders"})
@@ -393,7 +475,7 @@ func TestTabBinSelectsMatchingEntry(t *testing.T) {
 	m.filtered = m.all
 	m.SetQuery("cod")
 
-	m.cycleTab()
+	m.cycleTab(false)
 
 	if m.filter != "code" {
 		t.Fatalf("filter = %q, ожидался code", m.filter)
@@ -414,7 +496,7 @@ func TestTabBinWithoutEntryKeepsText(t *testing.T) {
 	m.filtered = m.all
 	m.SetQuery("zzz")
 
-	m.cycleTab()
+	m.cycleTab(false)
 
 	if m.filter != "zzz-note" {
 		t.Fatalf("filter = %q", m.filter)
@@ -444,7 +526,7 @@ func TestEnterRunsTypedFlags(t *testing.T) {
 	m.flagCache["firefox"] = flagResult{flags: []string{"--help"}}
 	m.SetQuery("firefox -")
 
-	m.cycleTab()
+	m.cycleTab(false)
 	if m.filter != "firefox --help" {
 		t.Fatalf("filter = %q", m.filter)
 	}
@@ -521,7 +603,7 @@ func TestTabResetsManualSelection(t *testing.T) {
 	m.setBinNames([]string{"fish"})
 	m.SetQuery("fi")
 	m.MoveDown()
-	m.cycleTab()
+	m.cycleTab(false)
 	if m.navigated {
 		t.Fatal("Tab меняет запрос и должен сбрасывать ручной выбор")
 	}

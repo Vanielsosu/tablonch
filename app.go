@@ -30,10 +30,6 @@ type eventMsg interface{ isEventMsg() }
 
 func (binNamesMsg) isEventMsg()    {}
 func (flagsLoadedMsg) isEventMsg() {}
-func (iconReadyMsg) isEventMsg()   {}
-
-// iconReadyMsg tells the UI thread that a background icon load finished.
-type iconReadyMsg struct{}
 
 const (
 	minWindowWidth  = 360
@@ -215,8 +211,13 @@ func (a *App) frame(gtx layout.Context) {
 		}
 	}
 
-	a.geom = a.layout(gtx)
 	a.ensureVisible()
+	a.geom = a.layout(gtx)
+	prevScroll := a.scroll
+	a.ensureVisible()
+	if a.scroll != prevScroll {
+		a.win.Invalidate()
+	}
 	a.requestIcons(gtx)
 	a.perf.recordBuild(time.Since(start))
 }
@@ -297,14 +298,12 @@ func (a *App) requestIcons(gtx layout.Context) {
 					path = resolved
 				} else {
 					a.icons.finish(key, nil, os.ErrNotExist)
-					a.msgCh <- iconReadyMsg{}
 					a.win.Invalidate()
 					return
 				}
 			}
 			img, err := loadIconFile(path, key.px)
 			a.icons.finish(key, img, err)
-			a.msgCh <- iconReadyMsg{}
 			a.win.Invalidate()
 		}(key, name)
 	}
@@ -338,7 +337,7 @@ func (a *App) handleKeys(gtx layout.Context) {
 		case key.NameEscape:
 			a.quit()
 		case key.NameTab:
-			a.tabComplete()
+			a.tabComplete(ke.Modifiers.Contain(key.ModShift))
 		case key.NameEnter, key.NameReturn:
 			a.activate()
 		case key.NameUpArrow:
@@ -377,8 +376,8 @@ func (a *App) pageSize() int {
 
 // tabComplete runs Tab completion: binary names for a single word, man flags
 // for a command with arguments. Reading the man page happens in the background.
-func (a *App) tabComplete() {
-	cmd := a.m.cycleTab()
+func (a *App) tabComplete(reverse bool) {
+	cmd := a.m.cycleTab(reverse)
 	if cmd != "" {
 		go func(cmd string) {
 			msg := readFlags(cmd)
@@ -424,8 +423,6 @@ func (a *App) fetchMessages() {
 			case flagsLoadedMsg:
 				a.m.applyFlags(m)
 				a.syncEditor = true
-			case iconReadyMsg:
-				// The icon is already in the cache; the frame below draws it.
 			}
 		default:
 			return

@@ -117,20 +117,55 @@ func loadFontSet(cfg themeFonts, gtk gtkTheme) fontSet {
 // appends the embedded Go fonts as a fallback. It never returns an empty
 // collection.
 func buildFontFaces(uiFamily, searchFamily string, match fcMatchFunc) ([]font.FontFace, []string) {
+	families := []string{uiFamily}
+	if searchFamily != "" && !strings.EqualFold(searchFamily, uiFamily) {
+		families = append(families, searchFamily)
+	}
+
+	type resolved struct {
+		family string
+		spec   fontSpec
+		notes  []string
+	}
+	results := make([]resolved, len(families))
+
+	if len(families) == 1 {
+		var specNotes []string
+		results[0] = resolved{
+			family: families[0],
+			spec:   resolveFontSpec(families[0], match, &specNotes),
+			notes:  specNotes,
+		}
+	} else {
+		// Different UI and search families: query fontconfig concurrently, the
+		// fc-match processes dominate startup time. Each goroutine writes to
+		// its own result slot; parsing and the shared slices stay sequential.
+		var wg sync.WaitGroup
+		for i, family := range families {
+			i, family := i, family
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var specNotes []string
+				spec := resolveFontSpec(family, match, &specNotes)
+				results[i] = resolved{family: family, spec: spec, notes: specNotes}
+			}()
+		}
+		wg.Wait()
+	}
+
 	var notes []string
 	var faces []font.FontFace
 	parsed := make(map[string]font.Face)
 
-	load := func(family string) {
-		var specNotes []string
-		spec := resolveFontSpec(family, match, &specNotes)
-		notes = append(notes, specNotes...)
+	for _, res := range results {
+		notes = append(notes, res.notes...)
 		for _, style := range []struct {
 			path   string
 			weight font.Weight
 		}{
-			{spec.regular, font.Normal},
-			{spec.bold, font.Bold},
+			{res.spec.regular, font.Normal},
+			{res.spec.bold, font.Bold},
 		} {
 			if style.path == "" {
 				continue
@@ -151,31 +186,10 @@ func buildFontFaces(uiFamily, searchFamily string, match fcMatchFunc) ([]font.Fo
 				face = f
 			}
 			faces = append(faces, font.FontFace{
-				Font: font.Font{Typeface: font.Typeface(family), Weight: style.weight},
+				Font: font.Font{Typeface: font.Typeface(res.family), Weight: style.weight},
 				Face: face,
 			})
 		}
-	}
-
-	families := []string{uiFamily}
-	if searchFamily != "" && !strings.EqualFold(searchFamily, uiFamily) {
-		families = append(families, searchFamily)
-	}
-	if len(families) == 1 {
-		load(families[0])
-	} else {
-		// Different UI and search families: query fontconfig concurrently, the
-		// fc-match processes dominate startup time.
-		var wg sync.WaitGroup
-		for _, family := range families {
-			family := family
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				load(family)
-			}()
-		}
-		wg.Wait()
 	}
 
 	// The embedded Go regular font: always last, so missing glyphs (Cyrillic,

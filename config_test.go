@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -302,7 +304,10 @@ func TestAllTranslationsComplete(t *testing.T) {
 	}
 }
 
+var formatVerbRe = regexp.MustCompile(`%(\[\d+\])?[a-zA-Z]`)
+
 // TestLanguageFormatVerbs keeps the argument order consistent across languages.
+// Positional verbs such as %[2]s are counted as verbs too.
 func TestLanguageFormatVerbs(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -320,9 +325,67 @@ func TestLanguageFormatVerbs(t *testing.T) {
 	}
 	for code, msg := range translations {
 		for _, c := range cases {
-			if n := strings.Count(c.value(msg), "%s"); n != c.verbs {
+			if n := len(formatVerbRe.FindAllString(c.value(msg), -1)); n != c.verbs {
 				t.Errorf("%s.%s: %d verbs, want %d", code, c.name, n, c.verbs)
 			}
 		}
+	}
+}
+
+// TestNoFlagsArgumentOrder checks that every language puts the prefix in the
+// prefix slot and the command name in the command slot. zh, ja and ko have the
+// command clause first, so they use positional verbs.
+func TestNoFlagsArgumentOrder(t *testing.T) {
+	for code, msg := range translations {
+		got := fmt.Sprintf(msg.NoFlags, "--foo", "ls")
+		prefixAt := strings.Index(got, "--foo")
+		cmdAt := strings.Index(got, "ls")
+		if prefixAt < 0 || cmdAt < 0 {
+			t.Errorf("%s: formatted NoFlags lost an argument: %q", code, got)
+			continue
+		}
+		commandFirst := code == "zh" || code == "ja" || code == "ko"
+		if commandFirst && cmdAt > prefixAt {
+			t.Errorf("%s: command slot should come before the prefix slot: %q", code, got)
+		}
+		if !commandFirst && prefixAt > cmdAt {
+			t.Errorf("%s: prefix slot should come before the command slot: %q", code, got)
+		}
+	}
+}
+
+// TestLoadConfigKeepsExplicitZeroThemeValues checks that explicit zeros are
+// preserved for fields where 0 is a valid setting rather than re-defaulted.
+func TestLoadConfigKeepsExplicitZeroThemeValues(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	writeConfig(t, dir, `[theme.indents]
+window = 0
+content = 0
+search = 0
+search_vertical = 0
+row = 0
+row_vertical = 0
+
+[theme.frames]
+width = 0
+radius = 0
+`)
+
+	cfg, errMsg := loadConfig("")
+	if errMsg != "" {
+		t.Fatalf("unexpected error: %s", errMsg)
+	}
+	ind := cfg.Theme.Indents
+	if ind.Window != 0 || ind.Content != 0 || ind.Search != 0 ||
+		ind.SearchVertical != 0 || ind.Row != 0 || ind.RowVertical != 0 {
+		t.Errorf("explicit zero indents were changed: %+v", ind)
+	}
+	if cfg.Theme.Frames.Width != 0 || cfg.Theme.Frames.Radius != 0 {
+		t.Errorf("explicit zero frame values were changed: %+v", cfg.Theme.Frames)
+	}
+	// Omitted keys must still keep their defaults.
+	if cfg.Theme.Window.Width != 760 || !cfg.Theme.Frames.Enabled {
+		t.Errorf("omitted defaults were lost: window=%+v frames=%+v", cfg.Theme.Window, cfg.Theme.Frames)
 	}
 }

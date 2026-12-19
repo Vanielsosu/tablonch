@@ -251,14 +251,18 @@ func switchLayout(kl *keyboardLayout, targetIndex int, restore bool) func() {
 		return nil
 	}
 
-	prev, prevOK := kl.current()
+	var prev string
+	var prevOK bool
+	if kl.current != nil {
+		prev, prevOK = kl.current()
+	}
 	if prevOK && targetIndex == 0 && looksEnglish(prev) {
 		return nil // already en_us: skip the extra IPC call and modifier reset
 	}
 	if err := kl.set(targetIndex); err != nil {
 		return nil
 	}
-	if !restore || !prevOK {
+	if !restore || !prevOK || kl.current == nil {
 		return nil
 	}
 	return func() { restoreLayout(kl, prev) }
@@ -267,6 +271,9 @@ func switchLayout(kl *keyboardLayout, targetIndex int, restore bool) func() {
 // restoreLayout restores the layout with the given name: directly when the
 // backend supports it, otherwise by iterating indexes (mango and sway use indexes).
 func restoreLayout(kl *keyboardLayout, name string) {
+	if kl == nil || kl.current == nil {
+		return
+	}
 	if kl.setName != nil {
 		if err := kl.setName(name); err == nil {
 			return
