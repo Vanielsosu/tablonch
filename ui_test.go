@@ -37,7 +37,7 @@ func testModel() model {
 		{Name: "Music", Exec: "lollypop"},
 	}
 	for i := range entries {
-		entries[i].prepare()
+		entries[i].Prepare()
 	}
 	m := model{
 		all:      entries,
@@ -398,7 +398,7 @@ func TestClickRunsEntry(t *testing.T) {
 	// "true" is a harmless command, so the test can exercise the real launch
 	// path without starting an application.
 	m.all = []Entry{{Name: "True", Exec: "true"}}
-	m.all[0].prepare()
+	m.all[0].Prepare()
 	m.filtered = append([]Entry(nil), m.all...)
 	a, gtx := newTestUI(t, nil, m, image.Pt(700, 400))
 	a.geom = a.layout(gtx)

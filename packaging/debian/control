@@ -1,0 +1,13 @@
+Package: tablonch
+Version: 1.1.0
+Section: x11
+Priority: optional
+Architecture: amd64
+Depends: libx11-6, libxcursor1, libxrandr2, libxinerama1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libegl1, libgles2, libwayland-client0
+Recommends: man-db
+Maintainer: Vanielsosu <https://github.com/Vanielsosu/tablonch>
+Description: Native Gio GUI application launcher for X11 and Wayland
+ Fast, lightweight native application launcher written in Go with Gio.
+ Supports ranked search, frecency ordering, category filter chips,
+ Tab completion for PATH binaries and man flags, inline calculator (=),
+ and quick terminal commands (!).

@@ -5,15 +5,19 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/Vanielsosu/tablonch/internal/core"
 )
 
 // ---------------------------------------------------------------------------
 // The launcher model.
 //
-// model owns all state and behavior of the launcher: the entry list, ranking,
-// Tab completion, the async man flag cache and launching. It contains no GUI
-// code, so it is exercised by plain unit tests; the Gio layer in app.go/ui.go
-// only renders it and feeds it events.
+// model owns all state and behavior of the launcher: the entry list, category
+// filtering, frecency ranking, calculator/terminal quick modes, Tab completion,
+// the async man flag cache and launching. It contains no GUI code, so it is
+// exercised by plain unit tests; the Gio layer in app.go/ui.go only renders it
+// and feeds it events.
 // ---------------------------------------------------------------------------
 
 type tabMode int
@@ -22,6 +26,18 @@ const (
 	tabNone tabMode = iota
 	tabBin
 	tabFlag
+)
+
+// filterCategory selects which subset of entries is shown in the results list.
+type filterCategory int
+
+const (
+	filterAll filterCategory = iota
+	filterFrequent
+	filterApps
+	filterBinaries
+	filterAppImages
+	filterCategoryCount
 )
 
 // flagResult is the result of reading a man page: either flags or an error text.
@@ -43,19 +59,27 @@ type flagsLoadedMsg struct {
 }
 
 type model struct {
-	all       []Entry
-	filtered  []Entry
-	binNames  []string
-	binLower  []string // binNames in lowercase: Tab does not call ToLower on every keystroke
-	binsReady bool     // the binary list has been loaded in the background
-	filter    string
-	cursor    int
-	message   string
+	all        []Entry
+	filtered   []Entry
+	binNames   []string
+	binLower   []string // binNames in lowercase: Tab does not call ToLower on every keystroke
+	binEntries []Entry  // $PATH binaries surfaced when the Binaries filter is active
+	binsReady  bool     // the binary list has been loaded in the background
+	filter     string
+	category   filterCategory
+	cursor     int
+	message    string
+
+	// frequentCount is the number of leading entries in filtered that belong to
+	// the frecency-ranked FREQUENT section (used by the UI to draw section cues).
+	frequentCount int
 
 	// cfg and msg come from the configuration file.
 	cfg       config
 	msg       messages
 	favorites map[string]bool
+	frecency  *core.FrecencyStore
+	nowFunc   func() time.Time
 
 	quitAfterRun bool
 
@@ -77,12 +101,46 @@ type model struct {
 	loading   map[string]bool
 }
 
+func (m *model) now() time.Time {
+	if m.nowFunc != nil {
+		return m.nowFunc()
+	}
+	return time.Now()
+}
+
+// categoryLabels returns the localized chip labels in filterCategory order.
+func (m *model) categoryLabels() [filterCategoryCount]string {
+	return [filterCategoryCount]string{
+		filterAll:       m.msg.FilterAll,
+		filterFrequent:  m.msg.FilterFrequent,
+		filterApps:      m.msg.FilterApps,
+		filterBinaries:  m.msg.FilterBinaries,
+		filterAppImages: m.msg.FilterAppImages,
+	}
+}
+
+// SetCategory switches the active filter pill and rebuilds the result list.
+func (m *model) SetCategory(cat filterCategory) {
+	if cat < 0 || cat >= filterCategoryCount {
+		return
+	}
+	if m.category == cat {
+		return
+	}
+	m.category = cat
+	m.refilter()
+}
+
+// CycleCategory advances (or reverses) through the filter pills, wrapping around.
+func (m *model) CycleCategory(reverse bool) {
+	next := stepIndex(int(m.category), int(filterCategoryCount), reverse)
+	if next >= 0 {
+		m.SetCategory(filterCategory(next))
+	}
+}
+
 // appendAppImages adds AppImages that have no .desktop entry yet
 // (integrators such as Gear Lever do not create one immediately).
-//
-// A duplicate is detected in two ways: .desktop already launches this exact
-// path, or .desktop launches an AppImage with the same application name. The
-// second case matters when the integrated copy has a different file name.
 func appendAppImages(entries []Entry) []Entry {
 	known := make(map[string]struct{}, len(entries))
 	for i := range entries {
@@ -90,7 +148,6 @@ func appendAppImages(entries []Entry) []Entry {
 		if !ok {
 			continue
 		}
-		// A broken integration (deleted file) must not hide a working AppImage.
 		if info, err := os.Stat(path); err != nil || info.IsDir() {
 			continue
 		}
@@ -102,7 +159,7 @@ func appendAppImages(entries []Entry) []Entry {
 		key := strings.ToLower(img.Path)
 		dup := false
 		for i := range entries {
-			if strings.Contains(entries[i].lowerExec(), key) {
+			if strings.Contains(entries[i].LowerExec(), key) {
 				dup = true
 				break
 			}
@@ -120,14 +177,12 @@ func appendAppImages(entries []Entry) []Entry {
 }
 
 // appendCustomEntries adds user-defined entries from the configuration.
-// Keywords are stored separately from the name, so they remain searchable
-// without breaking exact-name ranking or favorites.
 func appendCustomEntries(entries []Entry, custom []customEntry) []Entry {
 	for _, c := range custom {
-		e := Entry{Name: c.Name, Exec: c.Command}
-		e.prepare()
+		e := Entry{Name: c.Name, Exec: c.Command, Kind: core.KindCustom}
+		e.Prepare()
 		if len(c.Keywords) > 0 {
-			e.keywordsLower = strings.ToLower(strings.Join(c.Keywords, " "))
+			e.SetKeywords(c.Keywords)
 		}
 		entries = append(entries, e)
 	}
@@ -162,6 +217,7 @@ func newModel(cfg config, cfgErr string) model {
 		flagCache: make(map[string]flagResult),
 		loading:   make(map[string]bool),
 		favorites: favoriteSet(cfg.Favorites),
+		frecency:  core.LoadFrecency(core.FrecencyPath()),
 	}
 	m.refilter()
 	if cfgErr != "" {
@@ -192,10 +248,17 @@ func scanBinNames(extraDirs []string) []string {
 func (m *model) setBinNames(names []string) {
 	m.binNames = names
 	m.binLower = make([]string, len(names))
+	m.binEntries = make([]Entry, len(names))
 	for i, n := range names {
 		m.binLower[i] = strings.ToLower(n)
+		e := Entry{Name: n, Exec: n, Kind: core.KindBinary}
+		e.Prepare()
+		m.binEntries[i] = e
 	}
 	m.binsReady = true
+	if m.category == filterBinaries {
+		m.refilter()
+	}
 }
 
 // SetQuery replaces the whole query, e.g. after the text editor changed.
@@ -262,50 +325,196 @@ func (m *model) SelectRow(index int) bool {
 	return true
 }
 
-// refilter rebuilds the result list for the current query.
+// sourceEntries returns the pool of entries matching the active filter category.
+func (m *model) sourceEntries(now time.Time) []Entry {
+	switch m.category {
+	case filterBinaries:
+		return m.binEntries
+	case filterApps:
+		out := make([]Entry, 0, len(m.all))
+		for _, e := range m.all {
+			if e.Kind == core.KindApp || e.Kind == core.KindCustom {
+				out = append(out, e)
+			}
+		}
+		return out
+	case filterAppImages:
+		out := make([]Entry, 0, len(m.all))
+		for _, e := range m.all {
+			if e.Kind == core.KindAppImage || isAppImageEntry(e) {
+				out = append(out, e)
+			}
+		}
+		return out
+	case filterFrequent:
+		out := make([]Entry, 0, 16)
+		for _, e := range m.all {
+			if m.isFavorite(e) || m.frecencyScore(e, now) > 0 {
+				out = append(out, e)
+			}
+		}
+		return out
+	default:
+		return m.all
+	}
+}
+
+func isAppImageEntry(e Entry) bool {
+	if e.Kind == core.KindAppImage {
+		return true
+	}
+	_, ok := appImagePathFromExec(e.Exec)
+	return ok
+}
+
+func (m *model) frecencyScore(e Entry, now time.Time) float64 {
+	if m.frecency == nil {
+		return 0
+	}
+	return m.frecency.ScoreEntry(e, now)
+}
+
+// refilter rebuilds the result list for the current query and category.
 //
-// While the query is empty the order is the original one (as in the .desktop
-// directories). As soon as something is typed, results are ranked by match
-// quality: exact match, then a match at the start of the name/binary, then at a
-// word start, then a substring. Within one tier results are ordered by match
-// position and the original order breaks ties.
+// Special prefixes:
+//   - "=" evaluates an inline arithmetic expression and displays the result.
+//   - "!" prepares a shell command to execute in the user's preferred terminal.
 func (m *model) refilter() {
-	// The query changed — manual arrow-key selection no longer applies.
 	m.navigated = false
+	m.frequentCount = 0
+	trimmed := strings.TrimSpace(m.filter)
+
+	// Calculator quick mode: "= <expr>"
+	if strings.HasPrefix(trimmed, "=") {
+		expr := strings.TrimSpace(trimmed[1:])
+		if expr == "" {
+			m.filtered = nil
+			m.cursor = 0
+			return
+		}
+		if _, formatted, err := core.EvalMath(expr); err == nil {
+			e := Entry{
+				Name: "= " + formatted,
+				Exec: formatted,
+				Path: expr,
+				Kind: core.KindCalc,
+			}
+			e.Prepare()
+			m.filtered = []Entry{e}
+			m.message = ""
+		} else {
+			m.filtered = nil
+			m.message = fmt.Sprintf(m.msg.Error, err.Error())
+		}
+		m.cursor = 0
+		return
+	}
+
+	// Quick terminal command mode: "! <cmd>"
+	if strings.HasPrefix(trimmed, "!") {
+		cmd := strings.TrimSpace(trimmed[1:])
+		if cmd == "" {
+			m.filtered = nil
+			m.cursor = 0
+			return
+		}
+		term := core.DetectTerminal(m.cfg.Terminal)
+		e := Entry{
+			Name: "! " + cmd,
+			Exec: cmd,
+			Path: term,
+			Kind: core.KindTerminal,
+		}
+		e.Prepare()
+		m.filtered = []Entry{e}
+		m.message = ""
+		m.cursor = 0
+		return
+	}
+
+	now := m.now()
+	pool := m.sourceEntries(now)
+
 	if m.filter == "" {
-		m.filtered = m.all
+		out := append([]Entry(nil), pool...)
+		// Surface frecency-ranked apps at the top (after pinned favorites).
+		if m.frecency != nil && len(out) > 1 {
+			freq := make([]matchHit, 0, 16)
+			rest := make([]Entry, 0, len(out))
+			for _, e := range out {
+				score := m.frecencyScore(e, now)
+				if score > 0 {
+					freq = append(freq, matchHit{Entry: e, Frecency: score})
+				} else {
+					rest = append(rest, e)
+				}
+			}
+			if len(freq) > 0 {
+				sort.SliceStable(freq, func(i, j int) bool {
+					return freq[i].Frecency > freq[j].Frecency
+				})
+				ordered := make([]Entry, 0, len(out))
+				for _, h := range freq {
+					ordered = append(ordered, h.Entry)
+				}
+				m.frequentCount = len(freq)
+				out = append(ordered, rest...)
+			}
+		}
+		m.filtered = out
 		m.pinFavorites()
+		if len(m.favorites) > 0 && m.frequentCount > 0 {
+			// Count favorites that are also surfaced at the top alongside frequent items.
+			favTop := 0
+			for _, e := range m.filtered {
+				if m.isFavorite(e) {
+					favTop++
+				} else {
+					break
+				}
+			}
+			if favTop > m.frequentCount {
+				m.frequentCount = favTop
+			}
+		}
 		m.cursor = 0
 		return
 	}
 
 	q := strings.ToLower(m.filter)
 	hits := make([]matchHit, 0, 32)
-	for i := range m.all {
-		e := &m.all[i]
-		name := e.lowerName()
-		exec := e.lowerExec()
-		if !strings.Contains(name, q) && !strings.Contains(exec, q) && !strings.Contains(e.keywordsLower, q) {
+	for i := range pool {
+		e := &pool[i]
+		name := e.LowerName()
+		exec := e.LowerExec()
+		if !strings.Contains(name, q) && !strings.Contains(exec, q) && !strings.Contains(e.KeywordsLower(), q) {
 			continue
 		}
 		rank, pos := rankMatch(q, e)
-		hits = append(hits, matchHit{entry: *e, rank: rank, pos: pos})
+		hits = append(hits, matchHit{
+			Entry:    *e,
+			Rank:     rank,
+			Pos:      pos,
+			Frecency: m.frecencyScore(*e, now),
+		})
 	}
 
 	sort.SliceStable(hits, func(i, j int) bool {
-		if hits[i].rank != hits[j].rank {
-			return hits[i].rank > hits[j].rank
+		if hits[i].Rank != hits[j].Rank {
+			return hits[i].Rank > hits[j].Rank
 		}
-		return hits[i].pos < hits[j].pos
+		if hits[i].Frecency != hits[j].Frecency {
+			return hits[i].Frecency > hits[j].Frecency
+		}
+		return hits[i].Pos < hits[j].Pos
 	})
 
 	out := make([]Entry, len(hits))
 	for i := range hits {
-		out[i] = hits[i].entry
+		out[i] = hits[i].Entry
 	}
 	m.filtered = out
 	m.pinFavorites()
-	// The best match is always on top, so the cursor moves onto it.
 	m.cursor = 0
 }
 
@@ -387,15 +596,9 @@ func (m *model) cycleBin(reverse bool) {
 	m.tabIndex = stepIndex(m.tabIndex, len(m.tabCands), reverse)
 	m.filter = m.tabCands[m.tabIndex]
 	m.refilter()
-	// The substituted candidate also becomes the highlighted list entry.
 	m.selectByBinName(m.filter)
 }
 
-// cycleFlag completes flags from man (the mandb index).
-//
-// The first Tab queues the man read and releases the UI immediately: man used to
-// run directly in the update loop and froze the window for 20–200 ms. Repeated
-// Tab while loading adds nothing, and with a warm cache it is instant.
 func (m *model) cycleFlag(reverse bool) (loadCmd string) {
 	head, _ := splitHeadTail(m.filter)
 	lastSpace := strings.LastIndexAny(m.filter, " \t")
@@ -464,7 +667,6 @@ func (m *model) applyFlags(msg flagsLoadedMsg) {
 		m.flagCache[msg.cmd] = flagResult{flags: msg.flags}
 	}
 
-	// The user already typed another command — the cache is updated, the screen is left alone.
 	if m.tabMode != tabFlag || m.tabCmd != msg.cmd {
 		return
 	}
@@ -507,15 +709,14 @@ func (m *model) advanceFlag(reverse bool) {
 	}
 }
 
-// selectByBinName highlights the entry whose binary matches the name: after Tab
-// the substituted candidate becomes the selected item, not just text.
+// selectByBinName highlights the entry whose binary matches the name.
 func (m *model) selectByBinName(name string) bool {
 	if name == "" || len(m.filtered) == 0 {
 		return false
 	}
 	want := strings.ToLower(strings.TrimSpace(name))
 	for i := range m.filtered {
-		if m.filtered[i].lowerBin() == want {
+		if m.filtered[i].LowerBin() == want {
 			m.cursor = i
 			return true
 		}
@@ -529,6 +730,23 @@ func (m *model) selected() *Entry {
 		return nil
 	}
 	return &m.filtered[m.cursor]
+}
+
+// previewCommand returns the resolved command preview for the bottom status bar.
+func (m *model) previewCommand() string {
+	sel := m.selected()
+	if sel != nil {
+		switch sel.Kind {
+		case core.KindCalc:
+			return fmt.Sprintf("%s: %s = %s", m.msg.CalcLabel, sel.Path, sel.Exec)
+		case core.KindTerminal:
+			return fmt.Sprintf("%s (%s): %s", m.msg.TermLabel, sel.Path, sel.Exec)
+		}
+	}
+	if cmd, ok := m.target(); ok {
+		return cmd
+	}
+	return ""
 }
 
 // bareBinName reports that the line is only the program name matching the
@@ -550,17 +768,14 @@ func matchesEntry(line string, e *Entry) bool {
 }
 
 // target decides what Enter should launch.
-//
-// If the line is only the program name matching the binary name of the selected
-// entry, the whole entry is launched — with its .desktop arguments (for example
-// "firefox" → "firefox --new-window"). As soon as the line contains arguments
-// or flags, exactly what was typed is launched.
 func (m *model) target() (string, bool) {
 	line := strings.TrimSpace(m.filter)
 	sel := m.selected()
 
-	// The list was scrolled with the arrows: launch exactly the highlighted item,
-	// without substitutions based on the text. If nothing is highlighted, the typed line stays.
+	if sel != nil && (sel.Kind == core.KindCalc || sel.Kind == core.KindTerminal) {
+		return sel.Exec, true
+	}
+
 	if m.navigated {
 		if sel != nil {
 			if cmd := cleanExec(sel.Exec); cmd != "" {
@@ -587,6 +802,22 @@ func (m *model) target() (string, bool) {
 // run launches the current target. quitAfterRun becomes true when a process was
 // started, signalling the GUI that the window should close.
 func (m *model) run() {
+	sel := m.selected()
+	if sel != nil && sel.Kind == core.KindCalc {
+		m.filter = sel.Exec
+		m.message = "= " + sel.Exec
+		m.resetTab()
+		return
+	}
+	if sel != nil && sel.Kind == core.KindTerminal {
+		if err := core.LaunchInTerminal(sel.Exec, m.cfg.Terminal); err != nil {
+			m.message = fmt.Sprintf(m.msg.Error, err.Error())
+			return
+		}
+		m.quitAfterRun = true
+		return
+	}
+
 	line, ok := m.target()
 	if !ok {
 		return
@@ -594,6 +825,14 @@ func (m *model) run() {
 
 	err := launch(line)
 	if err == nil {
+		if m.frecency != nil {
+			key := line
+			if sel != nil {
+				key = core.KeyForEntry(*sel)
+			}
+			m.frecency.Record(key, m.now())
+			_ = m.frecency.Save()
+		}
 		m.quitAfterRun = true
 		return
 	}
@@ -621,7 +860,7 @@ func (m *model) isFavorite(e Entry) bool {
 	if len(m.favorites) == 0 {
 		return false
 	}
-	return m.favorites[e.lowerName()] || m.favorites[e.lowerBin()]
+	return m.favorites[e.LowerName()] || m.favorites[e.LowerBin()]
 }
 
 // pinFavorites moves favorite entries to the front, keeping the relative order

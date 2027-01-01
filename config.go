@@ -14,6 +14,8 @@ import (
 type config struct {
 	// Language selects the interface language; see i18n.go for the list.
 	Language string `toml:"language"`
+	// Terminal overrides the terminal emulator used for "!" quick commands (empty = $TERMINAL or auto-detect).
+	Terminal string `toml:"terminal"`
 	// BinDirs lists extra directories scanned for executables, in addition to $PATH.
 	BinDirs []string `toml:"bin_dirs"`
 	// Favorites lists entries pinned to the top of the list.
@@ -182,6 +184,9 @@ const defaultConfigTOML = `# Tablonch configuration.
 
 # Interface language: en, ru, fr, es, de, it, pt, zh, ja, ko.
 language = "en"
+
+# Preferred terminal emulator for "!" quick commands (empty = $TERMINAL or auto-detect).
+terminal = ""
 
 # Extra directories scanned for executables, in addition to $PATH.
 # "~" is expanded to the home directory.
@@ -383,6 +388,7 @@ func writeDefaultConfig(path string) error {
 // repairs out-of-range theme values.
 func (c *config) normalize() {
 	c.Language = strings.ToLower(strings.TrimSpace(c.Language))
+	c.Terminal = strings.TrimSpace(c.Terminal)
 
 	dirs := c.BinDirs[:0]
 	for _, dir := range c.BinDirs {

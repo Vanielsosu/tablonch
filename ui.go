@@ -30,12 +30,14 @@ import (
 
 // geometry is what the layout measured this frame.
 type geometry struct {
-	title   image.Rectangle
-	search  image.Rectangle
-	editor  image.Rectangle
-	list    image.Rectangle
-	message image.Rectangle
-	hints   image.Rectangle
+	title     image.Rectangle
+	search    image.Rectangle
+	editor    image.Rectangle
+	chips     image.Rectangle
+	chipRects [filterCategoryCount]image.Rectangle
+	list      image.Rectangle
+	message   image.Rectangle
+	hints     image.Rectangle
 
 	// scrollbar is the track of the list scrollbar; scrollThumb is the
 	// draggable thumb inside it. Both are empty when the list does not scroll.
@@ -198,6 +200,13 @@ func (a *App) layout(gtx layout.Context) geometry {
 	g.editor = image.Rect(inner.Min.X+hpad, inner.Min.Y, inner.Max.X-hpad, inner.Max.Y)
 	y = sr.Max.Y + gap
 
+	// --- Compact Category Filter Chips -----------------------------------------
+	chipH := hintLineH + gtx.Dp(unit.Dp(8))
+	chipsRect := image.Rect(x, y, x+w, y+chipH)
+	a.drawFilterChips(gtx, chipsRect, radius, bw)
+	g.chips = chipsRect
+	y = chipsRect.Max.Y + gap
+
 	// --- Footer: hints and the message line ------------------------------------
 	hintText := th.footerHint(a.m.msg)
 	hintsH := 0
@@ -237,8 +246,17 @@ func (a *App) layout(gtx layout.Context) geometry {
 			drawPanel(gtx, hintsRect, radius, bw, th.BorderIdle, th.Panel)
 		}
 		inner := hintsRect.Inset(bw)
-		a.drawText(gtx, hintText, th.Fonts.HintSize, th.Hint, a.face(false),
-			image.Rect(inner.Min.X+hpad, inner.Min.Y, inner.Max.X-hpad, inner.Max.Y), text.Start)
+		bar := image.Rect(inner.Min.X+hpad, inner.Min.Y, inner.Max.X-hpad, inner.Max.Y)
+		preview := a.m.previewCommand()
+		if preview != "" && bar.Dx() > gtx.Dp(unit.Dp(320)) {
+			split := bar.Min.X + bar.Dx()*2/5
+			prevRect := image.Rect(bar.Min.X, bar.Min.Y, split-gtx.Dp(unit.Dp(8)), bar.Max.Y)
+			hintArea := image.Rect(split, bar.Min.Y, bar.Max.X, bar.Max.Y)
+			a.drawText(gtx, "› "+preview, th.Fonts.HintSize, th.Fg, a.face(false), prevRect, text.Start)
+			a.drawText(gtx, hintText, th.Fonts.HintSize, th.Hint, a.face(false), hintArea, text.End)
+		} else {
+			a.drawText(gtx, hintText, th.Fonts.HintSize, th.Hint, a.face(false), bar, text.Start)
+		}
 	}
 	return *g
 }
@@ -418,36 +436,49 @@ func (a *App) drawList(gtx layout.Context, r image.Rectangle, radius, bw, hpad, 
 				textArea.Min.X = iconBox.Max.X + gtx.Dp(unit.Dp(8))
 			}
 
+			// Actionable inline shortcut badges on the highlighted row.
+			if selected && textArea.Dx() > gtx.Dp(unit.Dp(320)) {
+				badgeGap := gtx.Dp(unit.Dp(6))
+				badgeH := lineHeight(gtx, th.Fonts.HintSize) + gtx.Dp(unit.Dp(4))
+				if badgeH > rr.Dy()-gtx.Dp(unit.Dp(4)) {
+					badgeH = rr.Dy() - gtx.Dp(unit.Dp(4))
+				}
+				by := rr.Min.Y + (rr.Dy()-badgeH)/2
+				badgeBg := mix(th.Selection, th.SelectionFg, 0.16)
+				enterW := gtx.Dp(unit.Dp(46))
+				enterRect := image.Rect(textArea.Max.X-enterW, by, textArea.Max.X, by+badgeH)
+				fillRoundRect(gtx, enterRect, gtx.Dp(unit.Dp(4)), badgeBg)
+				a.drawText(gtx, a.m.msg.BadgeEnter, th.Fonts.HintSize, th.SelectionFg, a.face(true), enterRect, text.Middle)
+				textArea.Max.X = enterRect.Min.X - badgeGap
+
+				if textArea.Dx() > gtx.Dp(unit.Dp(340)) {
+					flagsW := gtx.Dp(unit.Dp(74))
+					flagsRect := image.Rect(textArea.Max.X-flagsW, by, textArea.Max.X, by+badgeH)
+					fillRoundRect(gtx, flagsRect, gtx.Dp(unit.Dp(4)), badgeBg)
+					a.drawText(gtx, a.m.msg.BadgeFlags, th.Fonts.HintSize, th.SelectionFg, a.face(false), flagsRect, text.Middle)
+					textArea.Max.X = flagsRect.Min.X - badgeGap
+				}
+			}
+
 			// Binary/command on the right, dimmed, when there is room for it.
 			cmd := cleanExec(e.Exec)
-			if cmd != "" && textArea.Dx() > gtx.Dp(unit.Dp(220)) {
+			if cmd != "" && textArea.Dx() > gtx.Dp(unit.Dp(200)) {
 				secW := textArea.Dx() * 2 / 5
 				sec := image.Rect(textArea.Max.X-secW, textArea.Min.Y, textArea.Max.X, textArea.Max.Y)
 				a.drawText(gtx, cmd, th.Fonts.HintSize, secondCol, a.face(false), sec, text.End)
 				textArea.Max.X = sec.Min.X - gtx.Dp(unit.Dp(8))
 			}
 
-			// Favorite marker: a small accent dot on the left.
+			// Favorite marker: a subtle pin star on the left.
 			if a.m.isFavorite(e) {
-				dot := gtx.Dp(unit.Dp(5))
-				if dot < 3 {
-					dot = 3
-				}
-				cy := rr.Min.Y + rr.Dy()/2
+				starW := gtx.Dp(unit.Dp(14))
 				col := th.Accent
 				if selected {
 					col = th.SelectionFg
 				}
-				// Keep the dot in the gap between the icon and the name, or at the
-				// left edge when icons are disabled.
-				dx := textArea.Min.X
-				if th.Icons.Enabled && iconPx > 0 {
-					dx = textArea.Min.X - gtx.Dp(unit.Dp(5))
-				}
-				fillRect(gtx, image.Rect(dx, cy-dot/2, dx+dot, cy-dot/2+dot), col)
-				if !th.Icons.Enabled || iconPx <= 0 {
-					textArea.Min.X += dot + gtx.Dp(unit.Dp(6))
-				}
+				starRect := image.Rect(textArea.Min.X, rr.Min.Y, textArea.Min.X+starW, rr.Max.Y)
+				a.drawText(gtx, "★", th.Fonts.HintSize, col, a.face(false), starRect, text.Start)
+				textArea.Min.X += starW + gtx.Dp(unit.Dp(2))
 			}
 
 			a.drawText(gtx, e.Name, th.Fonts.Size, nameCol, a.face(false), textArea, text.Start)
@@ -527,4 +558,55 @@ func (a *App) drawEntryIcon(gtx layout.Context, e Entry, box image.Rectangle, se
 	}
 	size := th.Fonts.Size
 	a.drawText(gtx, letter, size, fg, a.face(true), box, text.Middle)
+}
+
+// drawFilterChips draws slim clickable category filter pills directly under
+// the search field (All, Frequent, Apps, Binaries, AppImages).
+func (a *App) drawFilterChips(gtx layout.Context, r image.Rectangle, radius, bw int) {
+	if r.Empty() {
+		return
+	}
+	th := a.th
+	labels := a.m.categoryLabels()
+	chipGap := gtx.Dp(unit.Dp(6))
+	chipPadX := gtx.Dp(unit.Dp(10))
+	pillRadius := r.Dy() / 2
+	if radius > 0 && radius < pillRadius {
+		pillRadius = radius
+	}
+
+	func() {
+		defer clip.Rect(r).Push(gtx.Ops).Pop()
+		event.Op(gtx.Ops, &a.chipsTag)
+		pointer.CursorPointer.Add(gtx.Ops)
+	}()
+
+	cx := r.Min.X
+	for i := 0; i < int(filterCategoryCount); i++ {
+		lbl := labels[i]
+		// Estimate compact pill width from rune count and hint font size.
+		w := len([]rune(lbl))*gtx.Sp(th.Fonts.HintSize)*6/10 + 2*chipPadX
+		if minW := gtx.Dp(unit.Dp(40)); w < minW {
+			w = minW
+		}
+		if cx+w > r.Max.X {
+			w = r.Max.X - cx
+		}
+		if w <= 0 {
+			a.geom.chipRects[i] = image.Rectangle{}
+			continue
+		}
+		cr := image.Rect(cx, r.Min.Y, cx+w, r.Max.Y)
+		a.geom.chipRects[i] = cr
+
+		active := filterCategory(i) == a.m.category
+		if active {
+			fillRoundRect(gtx, cr, pillRadius, th.Accent)
+			a.drawText(gtx, lbl, th.Fonts.HintSize, th.AccentText, a.face(true), cr, text.Middle)
+		} else {
+			drawPanel(gtx, cr, pillRadius, bw, th.BorderIdle, th.Panel)
+			a.drawText(gtx, lbl, th.Fonts.HintSize, th.Hint, a.face(false), cr, text.Middle)
+		}
+		cx = cr.Max.X + chipGap
+	}
 }

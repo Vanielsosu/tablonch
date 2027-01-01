@@ -293,7 +293,7 @@ func makeEntries(names ...[2]string) []Entry {
 	out := make([]Entry, 0, len(names))
 	for _, n := range names {
 		e := Entry{Name: n[0], Exec: n[1]}
-		e.prepare()
+		e.Prepare()
 		out = append(out, e)
 	}
 	return out
@@ -422,7 +422,7 @@ func TestRankMatchKinds(t *testing.T) {
 	}
 	for _, c := range cases {
 		e := Entry{Name: c.name, Exec: c.exec}
-		e.prepare()
+		e.Prepare()
 		if got, _ := rankMatch(c.query, &e); got != c.want {
 			t.Errorf("rankMatch(%q, %q/%q) = %d, ожидался %d", c.query, c.name, c.exec, got, c.want)
 		}

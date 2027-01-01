@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        go-version: ["1.24", "1.25", "1.26"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+
+      - name: Install Gio Linux headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libx11-dev libx11-xcb-dev libxcursor-dev \
+            libxrandr-dev libxinerama-dev libxi-dev libxext-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libegl-dev \
+            libgles2-mesa-dev libwayland-dev wayland-protocols
+
+      - name: Vet
+        run: go vet -tags novulkan ./...
+
+      - name: Test core (pure Go)
+        run: CGO_ENABLED=0 go test -v ./internal/...
+
+      - name: Test full suite
+        run: go test -tags novulkan -v ./...
+
+      - name: Build default (novulkan) and nosvg fallback
+        run: |
+          go build -tags novulkan -o /tmp/tablonch .
+          go build -tags novulkan,nosvg -o /tmp/tablonch-nosvg .
+
+      - name: Run benchmarks
+        run: go test -tags novulkan -bench=. -benchmem -benchtime=200ms -run='^$' ./...

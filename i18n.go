@@ -5,53 +5,83 @@ import "strings"
 // messages holds every user-visible string of the interface. Formats use the
 // fmt package verbs; the argument order is the same for all languages.
 type messages struct {
-	Title         string
-	Search        string
-	Hint          string
-	NothingFound  string
-	LoadingBins   string
-	ManNotFound   string // %s: command
-	NoFlags       string // %s: prefix, %s: command
-	LoadingFlags  string // %s: command
-	ManFailed     string // %s: command, %s: command
-	NotFoundClose string // %s: name, %s: command
-	NotFound      string // %s: typed line
-	Error         string // %s: error text
-	ConfigError   string // %s: error text
+	Title           string
+	Search          string
+	Hint            string
+	NothingFound    string
+	LoadingBins     string
+	ManNotFound     string // %s: command
+	NoFlags         string // %s: prefix, %s: command
+	LoadingFlags    string // %s: command
+	ManFailed       string // %s: command, %s: command
+	NotFoundClose   string // %s: name, %s: command
+	NotFound        string // %s: typed line
+	Error           string // %s: error text
+	ConfigError     string // %s: error text
+	FilterAll       string
+	FilterFrequent  string
+	FilterApps      string
+	FilterBinaries  string
+	FilterAppImages string
+	FrequentSection string
+	CalcLabel       string
+	TermLabel       string
+	BadgeEnter      string
+	BadgeFlags      string
 }
 
 // translations maps a language code to its interface strings. The set covers
 // the ten most used languages of the major software ecosystems.
 var translations = map[string]messages{
 	"en": {
-		Title:         "Application launcher",
-		Search:        "Search: ",
-		Hint:          "↑/↓ select · PgUp/PgDn · Home/End · Tab: binary/flag (man) · Enter run · Esc quit",
-		NothingFound:  "  nothing found",
-		LoadingBins:   "the binary list is still loading…",
-		ManNotFound:   "man/mandb not found. Try: %s --help",
-		NoFlags:       "no flags with prefix “%s” in the man page for %s",
-		LoadingFlags:  "loading flags from man for %s…",
-		ManFailed:     "failed to read the man page for %s. Try: %s --help",
-		NotFoundClose: "not found in $PATH; substituted the closest match: %s (%s). Press Enter to run.",
-		NotFound:      "not found in $PATH: %s",
-		Error:         "error: %s",
-		ConfigError:   "config error: %s",
+		Title:           "Application launcher",
+		Search:          "Search: ",
+		Hint:            "↑/↓ select · PgUp/PgDn · Home/End · Tab: binary/flag (man) · Enter run · Esc quit",
+		NothingFound:    "  nothing found",
+		LoadingBins:     "the binary list is still loading…",
+		ManNotFound:     "man/mandb not found. Try: %s --help",
+		NoFlags:         "no flags with prefix “%s” in the man page for %s",
+		LoadingFlags:    "loading flags from man for %s…",
+		ManFailed:       "failed to read the man page for %s. Try: %s --help",
+		NotFoundClose:   "not found in $PATH; substituted the closest match: %s (%s). Press Enter to run.",
+		NotFound:        "not found in $PATH: %s",
+		Error:           "error: %s",
+		ConfigError:     "config error: %s",
+		FilterAll:       "All",
+		FilterFrequent:  "Frequent",
+		FilterApps:      "Apps",
+		FilterBinaries:  "Binaries",
+		FilterAppImages: "AppImages",
+		FrequentSection: "FREQUENT",
+		CalcLabel:       "Calculator",
+		TermLabel:       "Run in terminal",
+		BadgeEnter:      "Enter",
+		BadgeFlags:      "Tab: flags",
 	},
 	"ru": {
-		Title:         "Лаунчер приложений",
-		Search:        "Поиск: ",
-		Hint:          "↑/↓ выбор · PgUp/PgDn · Home/End · Tab: бинарь/флаг (man) · Enter запуск · Esc выход",
-		NothingFound:  "  ничего не найдено",
-		LoadingBins:   "список бинарей ещё загружается…",
-		ManNotFound:   "man/mandb не найден. Попробуйте: %s --help",
-		NoFlags:       "нет флагов с префиксом «%s» в man для %s",
-		LoadingFlags:  "загружаю флаги из man для %s…",
-		ManFailed:     "не удалось получить man-страницу для %s. Попробуйте: %s --help",
-		NotFoundClose: "не найдено в $PATH; подставлено ближайшее: %s (%s). Enter — запустить.",
-		NotFound:      "не найдено в $PATH: %s",
-		Error:         "ошибка: %s",
-		ConfigError:   "ошибка конфигурации: %s",
+		Title:           "Лаунчер приложений",
+		Search:          "Поиск: ",
+		Hint:            "↑/↓ выбор · PgUp/PgDn · Home/End · Tab: бинарь/флаг (man) · Enter запуск · Esc выход",
+		NothingFound:    "  ничего не найдено",
+		LoadingBins:     "список бинарей ещё загружается…",
+		ManNotFound:     "man/mandb не найден. Попробуйте: %s --help",
+		NoFlags:         "нет флагов с префиксом «%s» в man для %s",
+		LoadingFlags:    "загружаю флаги из man для %s…",
+		ManFailed:       "не удалось получить man-страницу для %s. Попробуйте: %s --help",
+		NotFoundClose:   "не найдено в $PATH; подставлено ближайшее: %s (%s). Enter — запустить.",
+		NotFound:        "не найдено в $PATH: %s",
+		Error:           "ошибка: %s",
+		ConfigError:     "ошибка конфигурации: %s",
+		FilterAll:       "Все",
+		FilterFrequent:  "Частые",
+		FilterApps:      "Приложения",
+		FilterBinaries:  "Бинари",
+		FilterAppImages: "AppImages",
+		FrequentSection: "ЧАСТЫЕ",
+		CalcLabel:       "Калькулятор",
+		TermLabel:       "В терминале",
+		BadgeEnter:      "Enter",
+		BadgeFlags:      "Tab: флаги",
 	},
 	"fr": {
 		Title:         "Lanceur d'applications",
@@ -180,13 +210,45 @@ var translations = map[string]messages{
 // matched by their base language ("pt", "zh").
 func messagesFor(code string) messages {
 	code = strings.ToLower(strings.TrimSpace(code))
-	if msg, ok := translations[code]; ok {
-		return msg
-	}
-	if i := strings.IndexAny(code, "-_."); i > 0 {
-		if msg, ok := translations[code[:i]]; ok {
-			return msg
+	msg, ok := translations[code]
+	if !ok {
+		if i := strings.IndexAny(code, "-_."); i > 0 {
+			msg, ok = translations[code[:i]]
 		}
 	}
-	return translations["en"]
+	if !ok {
+		msg = translations["en"]
+	}
+	en := translations["en"]
+	if msg.FilterAll == "" {
+		msg.FilterAll = en.FilterAll
+	}
+	if msg.FilterFrequent == "" {
+		msg.FilterFrequent = en.FilterFrequent
+	}
+	if msg.FilterApps == "" {
+		msg.FilterApps = en.FilterApps
+	}
+	if msg.FilterBinaries == "" {
+		msg.FilterBinaries = en.FilterBinaries
+	}
+	if msg.FilterAppImages == "" {
+		msg.FilterAppImages = en.FilterAppImages
+	}
+	if msg.FrequentSection == "" {
+		msg.FrequentSection = en.FrequentSection
+	}
+	if msg.CalcLabel == "" {
+		msg.CalcLabel = en.CalcLabel
+	}
+	if msg.TermLabel == "" {
+		msg.TermLabel = en.TermLabel
+	}
+	if msg.BadgeEnter == "" {
+		msg.BadgeEnter = en.BadgeEnter
+	}
+	if msg.BadgeFlags == "" {
+		msg.BadgeFlags = en.BadgeFlags
+	}
+	return msg
 }

@@ -171,8 +171,8 @@ func TestAppImagesIntegrated(t *testing.T) {
 	if found == nil {
 		t.Fatal("AppImage не попал в список записей")
 	}
-	if found.binLower != "uniq-app" {
-		t.Errorf("binLower = %q, ожидалось имя без суффикса", found.binLower)
+	if found.LowerBin() != "uniq-app" {
+		t.Errorf("binLower = %q, ожидалось имя без суффикса", found.LowerBin())
 	}
 
 	names := scanBinNames(nil)
@@ -204,7 +204,7 @@ func TestAppImageDeduplicated(t *testing.T) {
 	count := 0
 	for i := range m.all {
 		e := &m.all[i]
-		if filepath.Clean(e.Path) == filepath.Clean(img) || strings.Contains(e.lowerExec(), strings.ToLower(filepath.Clean(img))) {
+		if filepath.Clean(e.Path) == filepath.Clean(img) || strings.Contains(e.LowerExec(), strings.ToLower(filepath.Clean(img))) {
 			count++
 		}
 	}

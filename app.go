@@ -62,10 +62,11 @@ type App struct {
 	editor  widget.Editor
 	focused bool
 
-	geom    geometry
-	listTag struct{}
-	scroll  float64
-	hover   int
+	geom     geometry
+	listTag  struct{}
+	chipsTag struct{}
+	scroll   float64
+	hover    int
 
 	// Scrolling is animated: scroll is the currently displayed top row
 	// (fractional, so partially scrolled rows are visible) and scrollTarget
@@ -147,8 +148,17 @@ func (a *App) buildFilters() {
 		key.Filter{Focus: focus, Name: key.NameEnd, Optional: allMods},
 		key.Filter{Focus: focus, Name: "C", Required: key.ModCtrl},
 		key.Filter{Focus: focus, Name: "Q", Required: key.ModCtrl},
+		key.Filter{Focus: focus, Name: "1", Required: key.ModCtrl},
+		key.Filter{Focus: focus, Name: "2", Required: key.ModCtrl},
+		key.Filter{Focus: focus, Name: "3", Required: key.ModCtrl},
+		key.Filter{Focus: focus, Name: "4", Required: key.ModCtrl},
+		key.Filter{Focus: focus, Name: "5", Required: key.ModCtrl},
 	}
 	a.pointerFilters = []event.Filter{
+		pointer.Filter{
+			Target: &a.chipsTag,
+			Kinds:  pointer.Press,
+		},
 		pointer.Filter{
 			Target: &a.listTag,
 			Kinds: pointer.Press | pointer.Release | pointer.Move | pointer.Drag |
@@ -371,7 +381,25 @@ func (a *App) handleKeys(gtx layout.Context) {
 		case key.NameEscape:
 			a.quit()
 		case key.NameTab:
-			a.tabComplete(ke.Modifiers.Contain(key.ModShift))
+			if ke.Modifiers.Contain(key.ModShift) && a.m.tabMode == tabNone {
+				a.m.CycleCategory(false)
+				a.manualScroll = false
+				a.scroll = 0
+				a.scrollTarget = 0
+				a.scrollAnim.active = false
+			} else {
+				a.tabComplete(ke.Modifiers.Contain(key.ModShift))
+			}
+		case "1":
+			a.selectCategory(filterAll)
+		case "2":
+			a.selectCategory(filterFrequent)
+		case "3":
+			a.selectCategory(filterApps)
+		case "4":
+			a.selectCategory(filterBinaries)
+		case "5":
+			a.selectCategory(filterAppImages)
 		case key.NameEnter, key.NameReturn:
 			a.activate()
 		case key.NameUpArrow:
@@ -485,6 +513,9 @@ func (a *App) handlePointer(gtx layout.Context) {
 			if pe.Buttons&pointer.ButtonPrimary == 0 {
 				continue
 			}
+			if a.pressChip(pos) {
+				continue
+			}
 			if a.pressAt(pos) {
 				a.activate()
 			}
@@ -511,6 +542,30 @@ func (a *App) handlePointer(gtx layout.Context) {
 			a.scrollBy(pe.Scroll.Y, gtx.Now)
 		}
 	}
+}
+
+// selectCategory switches the active category filter and resets list scroll.
+func (a *App) selectCategory(cat filterCategory) {
+	a.m.SetCategory(cat)
+	a.manualScroll = false
+	a.scroll = 0
+	a.scrollTarget = 0
+	a.scrollAnim.active = false
+}
+
+// pressChip checks whether pos clicked one of the category filter pills.
+func (a *App) pressChip(pos image.Point) bool {
+	if !pos.In(a.geom.chips) {
+		return false
+	}
+	for i := 0; i < int(filterCategoryCount); i++ {
+		if !a.geom.chipRects[i].Empty() && pos.In(a.geom.chipRects[i]) {
+			a.selectCategory(filterCategory(i))
+			a.refocus = true
+			return true
+		}
+	}
+	return false
 }
 
 // pressAt handles a primary-button press. It returns true when the entry under
