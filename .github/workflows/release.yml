@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Install Gio Linux headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libx11-dev libx11-xcb-dev libxcursor-dev \
+            libxrandr-dev libxinerama-dev libxi-dev libxext-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libegl-dev \
+            libgles2-mesa-dev libwayland-dev wayland-protocols
+
+      - name: Verify tests
+        run: |
+          CGO_ENABLED=0 go test ./internal/...
+          go test -tags novulkan ./...
+
+      - name: Build release binaries
+        run: |
+          mkdir -p dist
+          go build -tags novulkan -ldflags="-s -w" -o dist/tablonch-linux-amd64 .
+          go build -tags novulkan,nosvg -ldflags="-s -w" -o dist/tablonch-linux-amd64-nosvg .
+          (cd dist && sha256sum tablonch-linux-amd64 tablonch-linux-amd64-nosvg > SHA256SUMS)
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/tablonch-linux-amd64
+            dist/tablonch-linux-amd64-nosvg
+            dist/SHA256SUMS

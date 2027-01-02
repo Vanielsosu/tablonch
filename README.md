@@ -82,6 +82,12 @@ Gio, the TOML parser and their transitive packages.
 - No daemon: the window is ready in ~40 ms cold, and a frame (rebuild + upload)
   takes ~0.1 ms of CPU, so typing is immediate.
 
+## Highlights
+
+- **Smart discovery & frecency:** Searches XDG `.desktop`, Flatpak, Snap, Nix, `$PATH` binaries, and AppImages with frecency-boosted recommendations and favorites.
+- **Filter chips & quick modes:** Narrow results with clickable category chips (`All`, `Frequent`, `Apps`, `Binaries`, `AppImages`), built-in calculator mode, and `Tab` completion for binaries and man-page flags.
+- **Native desktop feel:** Inherits GTK themes and icons, includes SVG icon decoding (with a `-tags nosvg` fallback), smooth scrolling, and 10 UI languages.
+
 ## Requirements
 
 ### Build dependencies
@@ -396,27 +402,6 @@ go run . -screenshot /tmp/shot.png   # verify rendering without a display
 ```
 
 Layout of the code:
-
-| File | Purpose |
-| :-- | :-- |
-| `main.go` | flags, wiring, `-print-theme`/`-screenshot`/`-perf` entry points |
-| `app.go` | Gio window loop, keyboard/mouse handling, async messages, frame timing |
-| `ui.go` | the whole interface: panels, frames, list with hit testing, scrollbar |
-| `icons.go` | icon theme lookup (theme/size/fallback), PNG/JPEG/SVG decoding, scaling and cache |
-| `theme.go` | theme resolution: config > GTK > built-in palette, contrast repairs |
-| `gtk.go` | GTK 3 settings.ini + `gtk-3.0/gtk.css` `@define-color` parser |
-| `fonts.go` | fontconfig lookup, font parsing, `text.Shaper` with Go-font fallback |
-| `perf.go` | performance report (`-perf`) and stage timing helpers |
-| `screenshot.go` | off-screen rendering (`-screenshot`) through `gpu/headless` |
-| `model.go` | GUI-neutral model: filtering, ranking, Tab/Enter logic |
-| `desktop.go` | `.desktop`/`$PATH` scanning, match ranking, `man` flag parsing |
-| `config.go` | TOML configuration: defaults, loading, first-run file creation |
-| `i18n.go` | interface strings for 10 languages (en, ru, fr, es, de, it, pt, zh, ja, ko) |
-| `appimage.go` | AppImage discovery and identity helpers |
-| `launcher.go` | process launching, `Exec` sanitising |
-| `layout.go` | keyboard-layout backends |
-| `*_test.go` | unit tests (headless rendering included) and benchmarks |
-| `docs/` | screenshots used by this README |
 
 ## License
 
